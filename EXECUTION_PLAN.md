@@ -1,7 +1,4 @@
 # Execution Plan — Job Switch 2026
-> Target: 18–22L | Role: Java Full Stack / Lead Software Engineer | Timeline: 1 referral interview + broader applications
-> Updated: July 2026 — pivoted from AI Engineer to Java Full Stack
-
 ---
 
 ## What You Have (Don't Rebuild, Just Execute)
