@@ -64,6 +64,7 @@
 | 20 | Valid Anagram | 242 | E | Frequency count of both strings must match | [ ] |
 | 21 | Group Anagrams | 49 | M | Sorted string is the key — group by that | [ ] |
 | 22 | Longest Consecutive Sequence | 128 | M | Only start counting from sequence start (n-1 not in set) | [ ] |
+| 22a | Contains Duplicate | 217 | E | Use a set to detect whether an element has appeared before | [ ] |
 | 23 | Subarray Sum Equals K | 560 | M | prefix_sum - k in map → found subarray. Store prefix sums | [ ] |
 
 ---
@@ -173,6 +174,75 @@
 | 65 | Maximum Product Subarray | 152 | M | Track both max and min (negatives flip) | [ ] |
 | 66 | Jump Game | 55 | M | Track farthest reachable. If current > farthest, stuck | [ ] |
 | 67 | Meeting Rooms II | 253 | M | Sort start/end separately. Min-heap of end times | [ ] |
+| 67a | Best Time to Buy and Sell Stock | 121 | E | Track minimum price so far and maximum profit at each step | [ ] |
+
+
+## Pattern 13 — Prefix Sum (4 problems)
+> Core idea: Precompute cumulative sums to answer range queries and solve subarray problems efficiently. Often combined with HashMap.
+
+| # | Problem | LC# | Diff | Key Insight | Status |
+|---|---------|-----|------|-------------|--------|
+| 68 | Range Sum Query - Immutable | 303 | E | prefix[i+1] = prefix[i] + nums[i]. Range sum = prefix[r+1] - prefix[l] | [ ] |
+| 69 | Find Pivot Index | 724 | E | Compare left sum with total - left sum - current element | [ ] |
+| 70 | Continuous Subarray Sum | 523 | M | Track prefix sum remainders modulo k using a hashmap | [ ] |
+| 71 | Subarray Sums Divisible by K | 974 | M | Count equal prefix-sum remainders; use frequency map | [ ] |
+
+---
+
+## Pattern 14 — Intervals (3 problems)
+> Core idea: Sort intervals by start or end time, then merge, insert, or eliminate overlapping intervals.
+
+| # | Problem | LC# | Diff | Key Insight | Status |
+|---|---------|-----|------|-------------|--------|
+| 72 | Merge Intervals | 56 | M | Sort by start. Merge when current.start <= previous.end | [ ] |
+| 73 | Insert Interval | 57 | M | Add non-overlapping intervals, merge overlaps, append remaining intervals | [ ] |
+| 74 | Non-overlapping Intervals | 435 | M | Sort by end time and greedily retain intervals that don't overlap | [ ] |
+
+---
+
+## Pattern 15 — Greedy (4 problems)
+> Core idea: Make the locally optimal choice at each step. Understand why the choice leads to a globally optimal solution.
+
+| # | Problem | LC# | Diff | Key Insight | Status |
+|---|---------|-----|------|-------------|--------|
+| 75 | Jump Game II | 45 | M | Track the current reachable range and the farthest next reach | [ ] |
+| 76 | Gas Station | 134 | M | If total gas < total cost, no solution. Reset starting point when tank becomes negative | [ ] |
+| 77 | Partition Labels | 763 | M | Track the last occurrence of each character and extend current partition | [ ] |
+| 78 | Hand of Straights | 846 | M | Use frequency counting and greedily form consecutive groups | [ ] |
+
+---
+
+## Pattern 16 — Trie / Prefix Tree (3 problems)
+> Core idea: Store strings character by character in a tree. Efficient for prefix searches, dictionary lookups and word matching.
+
+| # | Problem | LC# | Diff | Key Insight | Status |
+|---|---------|-----|------|-------------|--------|
+| 79 | Implement Trie (Prefix Tree) | 208 | M | Each node stores children and an end-of-word marker | [ ] |
+| 80 | Design Add and Search Words Data Structure | 211 | M | Trie + DFS/backtracking for wildcard character '.' | [ ] |
+| 81 | Word Search II | 212 | H | Combine Trie and DFS on a grid to search multiple words efficiently | [ ] |
+
+---
+
+## Pattern 17 — Union-Find / Disjoint Set Union (3 problems)
+> Core idea: Maintain connected components using parent pointers and union operations. Use path compression and union by rank/size.
+
+| # | Problem | LC# | Diff | Key Insight | Status |
+|---|---------|-----|------|-------------|--------|
+| 82 | Number of Provinces | 547 | M | Union connected cities and count distinct roots | [ ] |
+| 83 | Redundant Connection | 684 | M | An edge connecting two nodes already in the same component creates a cycle | [ ] |
+| 84 | Accounts Merge | 721 | M | Union accounts sharing email addresses, then group by root | [ ] |
+
+---
+
+## Pattern 18 — Bit Manipulation (4 problems)
+> Core idea: Use binary representation and bitwise operators (AND, OR, XOR, NOT, left/right shift) to solve problems efficiently.
+
+| # | Problem | LC# | Diff | Key Insight | Status |
+|---|---------|-----|------|-------------|--------|
+| 85 | Single Number | 136 | E | XOR cancels duplicate numbers because a ^ a = 0 | [ ] |
+| 86 | Number of 1 Bits | 191 | E | n & (n-1) removes the lowest set bit | [ ] |
+| 87 | Counting Bits | 338 | E | dp[i] = dp[i >> 1] + (i & 1) | [ ] |
+| 88 | Missing Number | 268 | E | XOR indices and array values to find the missing number | [ ] |
 
 ---
 
@@ -209,6 +279,21 @@ Week 5 (Day 29-35): Pattern 9 DP + Pattern 10 Heap + Pattern 11 Backtrack + Patt
 | Count ways / minimum steps | DP |
 | All combinations/subsets | Backtracking |
 | K largest/smallest | Heap |
+| Problem signal | Pattern |
+|---|---|
+| Range sum / cumulative subarray calculations | Prefix Sum |
+| Overlapping ranges / scheduling | Intervals |
+| Locally optimal choice / reachability | Greedy |
+| Prefix matching / dictionary word lookup | Trie |
+| Connected components / cycle detection using merging | Union-Find (DSU) |
+| XOR / binary representation / bit counting | Bit Manipulation |
+| Matrix / grid traversal | BFS / DFS |
+| Maximum or minimum among k elements | Heap / Priority Queue |
+| Sort and merge ranges | Intervals |
+| Subarray sum with a target | Prefix Sum + HashMap |
+| String prefix search | Trie |
+| All possible combinations with constraints | Backtracking |
+
 
 ---
 
