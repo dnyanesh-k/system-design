@@ -160,6 +160,17 @@ cos(θ) = (A · B) / (|A| × |B|)
          after normalization |A|=|B|=1
        = A · B   (just the dot product)
 ```
+The Normalization Constraint: When you normalize a vector so its length `|A|` equals 1, the sum of the squares of its components must equal 1:
+
+```bash
+  a{1}^{2} + a{2}^{2}+ ....+a{n}^{2} = 1
+```
+Because of this rule, it is mathematically impossible for two normalized vectors to produce a dot product greater than 1.0 (or less than -1.0).
+
+2. How it actually works (2D Example)
+
+Imagine two normalized 2D vectors where `|A| = 1` and `|B| = 1`:
+![alt text](image.png)
 
 Score interpretation:
 - **0.9+** → nearly identical meaning
