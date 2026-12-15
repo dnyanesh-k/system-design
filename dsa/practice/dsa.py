@@ -60,4 +60,27 @@ flat = [num for row in matrix for num in row]
 # With conditional filtering
 # even_flat = [num for row in matrix for num in row if num % 2 == 0]
 even_flat = [num for row in matrix for num in row if num % 2 == 0]
-print(even_flat)
+# print(even_flat)
+
+# Brute Force 
+# Time Complexity: O(n^2)
+def has_duplicate1(numbers):
+    for i in range(len(numbers)):
+        for j in range(i+1, len(numbers)):
+            if numbers[i] == numbers[j]:
+                return True
+    return False
+
+# Time Complexity: O(n)
+def has_duplicate(numbers):
+    seen = {}
+    for number in numbers:
+        if number in seen:
+            return True
+        seen[number] = True
+    return False
+
+numbers = [1, 2, 3, 4, 5, 6, 7, 8]
+print(has_duplicate(numbers))
+
+
