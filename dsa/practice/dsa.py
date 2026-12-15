@@ -48,6 +48,9 @@
 
 # List Comprehensions
 # Flattening a 2D matrix into a 1D list
+from typing import List
+
+
 matrix = [[1, 2], [3, 4], [5, 6]]
 flat = [num for row in matrix for num in row]
 # Result: [1, 2, 3, 4, 5, 6]
@@ -71,6 +74,7 @@ def has_duplicate1(numbers):
                 return True
     return False
 
+# Optimized
 # Time Complexity: O(n)
 def has_duplicate(numbers):
     seen = {}
@@ -80,7 +84,29 @@ def has_duplicate(numbers):
         seen[number] = True
     return False
 
-numbers = [1, 2, 3, 4, 5, 6, 7, 8]
-print(has_duplicate(numbers))
+# numbers = [1, 2, 3, 4, 5, 6, 7, 8]
+# print(has_duplicate(numbers))
+
+# TC = O(n) n is length of input array, and we iterated twice over it which is 2n
+# SC = O(n) 
+def get_concatenation1(numbers)-> List[int]:
+    ans = []
+    for i in range(2):
+        for num in numbers:
+            ans.append(num)
+    return ans
+
+# TC = O(n) n is length of input array and we iterate input once but still perform 2n total writes to output array
+# SC = O(n) - 
+def get_concatenation(numbers)-> List[int]:
+    n = len(numbers)
+    ans = [0] * (2 * n)
+    for i in range(n):
+        ans[i] = ans[i+n] = numbers[i]
+    return ans
+
+# [1, 2, 3, 1, 2, 3] = [1, 2 ,3]
+numbers = [1, 2, 3]
+print(get_concatenation(numbers))
 
 
