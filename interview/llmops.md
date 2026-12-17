@@ -699,3 +699,4 @@ Registry   Namespace     Repository          Tag
 | `docker stats` | Displays a live stream of CPU, RAM, and network I/O usage per container (essential for catching Python/embedding OOMs). |
 | `docker history llmops-rag:0.1.0` | Shows every image layer and its exact size in MB/GB—used to spot which `RUN` or `COPY` step bloated your image. |
 | `docker system prune -af` | Purges all stopped containers, dangling build caches, and unused images to reclaim gigabytes of disk space. |
+
