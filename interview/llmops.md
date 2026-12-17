@@ -510,36 +510,126 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 #### Production-Ready Baseline `Dockerfile`
 
 ```dockerfile
-# 1. Pin the base image to an explicit minor version and slim variant
-FROM python:3.11-slim
+# ==============================================================================
+# STAGE 1: Builder (Installs dependencies into an isolated virtual environment)
+# ==============================================================================
+FROM python:3.11-slim AS builder
 
-WORKDIR /app
+WORKDIR /build
 
-# 2. Copy dependency manifest before source code to preserve layer cache
+# Create an isolated venv so all packages can be copied cleanly in one step
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:\$PATH"
+
+# Copy requirements first to preserve Docker layer cache across code edits
 COPY requirements.txt .
-
-# 3. Install dependencies without caching downloaded wheels inside the image layer
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy volatile application code last
-COPY app/ ./app/
+# ==============================================================================
+# STAGE 2: Production Runtime (Clean, minimal, and non-root)
+# ==============================================================================
+FROM python:3.11-slim AS runtime
 
-ENV PYTHONUNBUFFERED=1 \
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:\$PATH" \
     PORT=8000
+
+WORKDIR /code
+
+# Create a dedicated non-root user for container security
+RUN groupadd --system appgroup && \
+    useradd --system --gid appgroup --create-home appuser
+
+# Copy ONLY the pre-built virtual environment from Stage 1
+COPY --from=builder /opt/venv /opt/venv
+
+# Copy application code last and assign ownership to the non-root user
+COPY --chown=appuser:appgroup app/ ./app/
+
+# Switch from root to non-root user
+USER appuser
 
 EXPOSE 8000
 
-# 4. Bind to 0.0.0.0 so the service accepts external traffic routed into the container
+# Verify FastAPI is alive using Python's built-in urllib (no curl needed)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')" || exit 1
+
+# Exec form (JSON array) runs Uvicorn as PID 1 for graceful SIGTERM shutdowns
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 ```
+---
+
+* **Why `python:3.11-slim` over `:latest` or Alpine?**
+  * Avoids `:latest` version drift. Uses Debian `glibc` instead of Alpine's `musl`, preventing broken C++ wheels in AI libraries (`numpy`, `pydantic`, `torch`, `faiss`).
+
+* **Why Multi-Stage Build?**
+  * Separates dependency installation from runtime. Keeps image size small and avoids shipping pip caches or build artifacts to production.
+
+* **Why `requirements.txt` before `COPY app/`?**
+  * Preserves layer caching. Code edits rebuild only the final `COPY` layer in ~1 second instead of reinstalling multi-gigabyte AI packages.
+
+* **Why Non-Root `USER` (`appuser`)?**
+  * Follows least-privilege security. Prevents container breakout/host root escalation if the API or LLM prompt pipeline is compromised.
+
+* **Why `--host 0.0.0.0` & Exec Form `CMD`?**
+  * `0.0.0.0` accepts external traffic from Docker/Kubernetes Services (unlike `127.0.0.1`). 
+  * JSON array `CMD` runs Uvicorn directly as PID 1 so Kubernetes `SIGTERM` signals trigger graceful shutdowns.
+
+#### Bonus Interview Follow-Ups (Keep It Brief)
+
+* **If asked about faster builds (`uv`):** *"In newer repos using `pyproject.toml`, I swap `pip` for `uv sync --frozen` in the builder stage for 10x faster deterministic lockfile installs."*
+
+* **If asked about Distroless:** *"For pure API/agent routers with strict CVE compliance, I switch Stage 2 to `gcr.io/distroless/cc-debian12:nonroot` to strip out `bash` and `apt`—though for heavy local ML/CUDA workloads, `slim` or NVIDIA base images are safer due to shared C++ system libraries."*
+
+---
 
 #### Key Design Decisions & Why They Matter
 
 1. **Pin the Base Image (`python:3.11-slim`):**
-   * **Why:** Avoid `:latest` tags, which drift silently and introduce breaking Python or OpenSSL/glibc updates. Using `-slim` strips unnecessary OS packages, compilers, and man pages—cutting base image size from ~1GB down to ~130MB and shrinking the CVE attack surface.
-2. **Dependencies Before Code (`COPY requirements.txt` -> `RUN pip install` -> `COPY app/`):**
-   * **Why:** Docker caches layers sequentially. Separating dependency installation from application code ensures heavy LLM packages (`torch`, `transformers`, `langchain`, `sentence-transformers`) remain cached across code commits, reducing rebuilds from minutes to seconds.
-3. **Disable Pip Cache (`--no-cache-dir`):**
-   * **Why:** By default, `pip` stores downloaded `.whl` archives in `/root/.cache/pip` inside that image layer. Since LLM dependencies often span multiple gigabytes, `--no-cache-dir` prevents duplicating that disk footprint inside the final image.
-4. **Bind to All Interfaces (`--host 0.0.0.0`):**
-   * **Why:** `uvicorn` defaults to `127.0.0.1` (loopback), which only accepts connections originating *inside* the container itself. Binding to `0.0.0.0` exposes the server to Docker's bridge network, host port mappings (`-p 8000:8000`), and Kubernetes Service/Ingress traffic.
+   * Avoids `:latest` tags that drift silently and break dependencies. The `-slim` variant strips unnecessary OS tools—cutting base image size from ~1GB down to ~130MB and shrinking the security attack surface.
+
+2. **Multi-Stage Build (`builder` → `runtime`):**
+   * Compiles heavy Python/AI wheels inside Stage 1 using `build-essential`, then copies only `/opt/venv` into Stage 2. C compilers and build caches never ship to production.
+
+3. **Dependencies Before Code (`COPY requirements.txt` → `pip install` → `COPY app/`):**
+   * Preserves Docker's sequential layer cache. Heavy LLM libraries (`torch`, `transformers`, `langchain`, `sentence-transformers`) stay cached across code edits, cutting CI rebuilds from minutes to seconds.
+
+4. **Disable Pip Cache (`--no-cache-dir`):**
+   * Stops `pip` from storing multi-gigabyte `.whl` archives in `/root/.cache/pip` inside the image layer.
+
+5. **Non-Root `USER` (`appuser`) + `--chown`:**
+   * Containers run as `root` by default. Switching to a dedicated non-root user prevents privilege escalation if the API or LLM prompt pipeline is ever compromised.
+
+6. **Built-In `HEALTHCHECK`:**
+   * Uses Python's standard library (`urllib.request`) to verify `/health` responds with HTTP 200—without needing to install `curl` or `wget`. (`--start-period=15s` gives embedding models or clients time to warm up before failures count.)
+
+7. **Bind to All Interfaces (`--host 0.0.0.0`) & Exec Form `CMD`:**
+   * `uvicorn` defaults to `127.0.0.1` (reachable only inside the container). Binding to `0.0.0.0` allows external traffic from Docker port mappings and Kubernetes Services, while JSON array `CMD` ensures graceful `SIGTERM` shutdowns as PID 1.
+
+### Dockerfile Best Practices (LLMOps & Production Reference)
+
+#### 1. Pin Versions
+* **Rule:** Always specify an explicit base image tag (e.g., `python:3.11.9-slim`, never `:latest`) and pin exact package versions in `requirements.txt` or `uv.lock`.
+* **Why It Matters:** Prevents silent upstream OS or library updates (`torch`, `pydantic`, `transformers`, `openai`) from breaking builds or altering inference behavior between dev and production.
+
+#### 2. Order Instructions for the Build Cache
+* **Rule:** Arrange instructions from least volatile to most volatile: base image → OS packages → dependency manifest → `pip install` → application code (`COPY app/`).
+* **Why It Matters:** Docker invalidates all subsequent layers once a layer changes. Isolating heavy AI dependency layers keeps CI rebuilds under a few seconds on routine code or prompt updates.
+
+#### 3. Use `.dockerignore`
+* **Rule:** Exclude `.git/`, `.venv/`, `__pycache__/`, `.env`, local datasets, and cached model weights from the build context.
+* **Why It Matters:** Shrinks the build context sent to the Docker daemon, prevents local environment files or secrets from accidentally leaking into image layers, and stops untracked workspace files from busting `COPY` caches.
+
+#### 4. One Process Per Container
+* **Rule:** Run a single primary concern per container—keep the FastAPI/inference server in its own container, and run vector databases (`pgvector`, `Qdrant`), Redis caches, or observability collectors in separate containers.
+* **Why It Matters:** Enables independent horizontal scaling (e.g., scaling GPU inference pods separately from database pods), clean lifecycle management, and proper `SIGTERM` signal handling as PID 1.
+
+#### 5. Never Bake Secrets into Images
+* **Rule:** Never hardcode API keys (`OPENAI_API_KEY`, `HF_TOKEN`, DB credentials) in `ENV`, `ARG`, or copied `.env` files. Inject them at runtime via Kubernetes Secrets, AWS Secrets Manager, or `docker run --env-file`.
+* **Why It Matters:** Image layers are immutable and inspectable (`docker history`). Even if you delete a secret in a later `RUN` layer, it remains recoverable in the underlying layer history.
+
+#### 6. Keep Images Small & Scanned
+* **Rule:** Use `-slim` base images, `--no-cache-dir`, and multi-stage builds to strip build tools (`gcc`), and integrate vulnerability scanning (`Trivy`, `Grype`, AWS ECR scanning) into CI.
+* **Why It Matters:** Smaller images pull faster onto Kubernetes worker nodes during autoscaling events (reducing cold-start latency) and minimize the CVE attack surface in production.
