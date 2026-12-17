@@ -633,3 +633,69 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 #### 6. Keep Images Small & Scanned
 * **Rule:** Use `-slim` base images, `--no-cache-dir`, and multi-stage builds to strip build tools (`gcc`), and integrate vulnerability scanning (`Trivy`, `Grype`, AWS ECR scanning) into CI.
 * **Why It Matters:** Smaller images pull faster onto Kubernetes worker nodes during autoscaling events (reducing cold-start latency) and minimize the CVE attack surface in production.
+
+[CVE](https://www.redhat.com/en/topics/security/what-is-cve)
+
+>CVE, short for Common Vulnerabilities and Exposures, is a list of publicly disclosed computer security flaws. When someone refers to a CVE, they mean a security flaw that's been assigned a CVE ID number.
+
+>Security advisories issued by vendors and researchers almost always mention at least 1 CVE ID. CVEs help IT professionals coordinate their efforts to prioritize and address these vulnerabilities to make computer systems as secure as possible.
+
+> A vulnerability is a defect or bug in code (e.g., buffer overflow, SQL injection) that an attacker directly exploits to bypass security controls or run unauthorized commands.
+
+>An exposure is an insecure system configuration or state (e.g., default passwords, exposed management ports, sensitive info leakage) that gives attackers unauthorized access or intelligence, even without a software bug.
+
+### Container Registries and Tagging Strategy
+
+Container registries (such as Docker Hub, [GitHub Container Registry (GHCR)](https://github.com "GitHub Container Registry and Actions"), AWS ECR, and GCP Artifact Registry) store, version, and distribute immutable OCI images across CI/CD pipelines and Kubernetes clusters.
+
+#### Anatomy of an Image Reference
+
+```text
+ghcr.io / your-user / llmops-rag : 0.1.0-a1b2c3d
+└──┬──┘   └────┬────┘   └────┬─────┘   └──────┬──────┘
+Registry   Namespace     Repository          Tag
+```
+
+* **Registry (`ghcr.io`):** The host server storing the artifacts (defaults to `docker.io` if omitted).
+* **Namespace (`your-user`):** The user account, GitHub organization, or AWS account/project owning the image.
+* **Repository (`llmops-rag`):** The specific service or model-serving application name.
+* **Tag (`0.1.0-a1b2c3d`):** A human-readable pointer to a specific image build.
+
+---
+
+#### Production Tagging Rules
+
+1. **Use Semantic Versioning (`0.1.0`):**
+   * Tag releases using SemVer (`MAJOR.MINOR.PATCH`) so teams immediately know whether a release introduces breaking API/prompt schema changes, new features, or patches.
+2. **Append the Git Commit SHA (`0.1.0-a1b2c3d`):**
+   * Combine the release version with the short Git commit SHA. This gives instant traceability from a running Kubernetes pod back to the exact source code, prompt template, and `requirements.txt` commit that built it.
+3. **Never Use `:latest` in Production:**
+   * `:latest` is just a mutable pointer that gets overwritten on every push. Deploying `:latest` breaks reproducibility, makes rollbacks unreliable, and causes Kubernetes nodes to run mismatched versions depending on when each node pulled the image.
+4. **Pin by Digest (`@sha256:...`) for Strict Immutability:**
+   * Tags can technically be overwritten, whereas a cryptographic SHA-256 digest (`ghcr.io/your-user/llmops-rag@sha256:9f86d0...`) permanently identifies one exact byte-for-byte image forever. Production Helm charts and GitOps tools (like ArgoCD) use digests when strict auditability and zero-drift guarantees are required.
+
+### Essential Docker Commands (LLMOps Daily Reference)
+
+#### Build, Run & Lifecycle Management
+
+| Command | What It Does |
+| :--- | :--- |
+| `docker build -t llmops-rag:0.1.0 .` | Builds an image from the `Dockerfile` in the current directory (`.`) and tags it. |
+| `docker run -d -p 8000:8000 --name api llmops-rag:0.1.0` | Starts a container in detached mode (`-d`) and maps host port `8000` to container port `8000`. |
+| `docker run -d --env-file .env -p 8000:8000 --name api llmops-rag:0.1.0` | Passes runtime API keys (`OPENAI_API_KEY`, `HF_TOKEN`) from a local `.env` file without baking them into the image. |
+| `docker run -d --gpus all -p 8000:8000 vllm/vllm-openai:latest` | Exposes host NVIDIA GPUs to the container via the NVIDIA Container Toolkit for local LLM inference. |
+| `docker run -d -v $(pwd)/app:/code/app -p 8000:8000 llmops-rag:0.1.0` | Mounts local source code into the container for live hot-reload development without rebuilding. |
+| `docker ps -a` *(or `docker container ls -a`)* | Lists all running containers (plus stopped/crashed containers with `-a`). |
+| `docker stop api && docker rm api` | Sends `SIGTERM` for graceful shutdown, then removes the stopped container (`docker rm -f api` does both forcefully). |
+| `docker image rm llmops-rag:0.1.0` *(or `docker rmi`)* | Deletes a local image to free up disk space. |
+
+#### Debugging, Inspection & Cleanup
+
+| Command | What It Does |
+| :--- | :--- |
+| `docker logs -f --tail 100 api` | Streams live `stdout`/`stderr` logs (`-f`) starting from the last 100 lines. |
+| `docker exec -it api sh` *(or `bash`)* | Opens an interactive shell inside a running container to inspect files, env vars, or network connectivity. |
+| `docker inspect api` | Dumps full JSON metadata (IP address, mounted volumes, environment variables, healthcheck status, exit codes). |
+| `docker stats` | Displays a live stream of CPU, RAM, and network I/O usage per container (essential for catching Python/embedding OOMs). |
+| `docker history llmops-rag:0.1.0` | Shows every image layer and its exact size in MB/GB—used to spot which `RUN` or `COPY` step bloated your image. |
+| `docker system prune -af` | Purges all stopped containers, dangling build caches, and unused images to reclaim gigabytes of disk space. |
