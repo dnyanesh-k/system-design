@@ -700,3 +700,85 @@ Registry   Namespace     Repository          Tag
 | `docker history llmops-rag:0.1.0` | Shows every image layer and its exact size in MB/GB—used to spot which `RUN` or `COPY` step bloated your image. |
 | `docker system prune -af` | Purges all stopped containers, dangling build caches, and unused images to reclaim gigabytes of disk space. |
 
+### The Container Lifecycle
+
+#### Lifecycle State Diagram
+
+```text
++---------------+    docker create    +---------------+    docker start     +---------------+
+
+|               | ------------------> |               | ------------------> |               |
+|     Image     |                     |    Created    |                     |    Running    |
+|  (Read-Only)  | ------------------> |  (Filesystem  |                     |  (PID 1 Live) |
++---------------+     docker run      |   Allocated)  | <------------------ +---------------+
+                    (create + start)  +---------------+     docker stop             |
+
+                                              |            (SIGTERM -> SIGKILL)     |
+                                              |                                     |
+                                              | docker rm                           | Process Exits
+                                              v                                     v
+                                      +---------------+                     +---------------+
+
+                                      |    Removed    | <------------------ |    Stopped    |
+                                      | (Writable     |      docker rm      | (Exit Code    |
+                                      |  Layer Gone)  |                     |  Recorded)    |
+                                      +---------------+                     +---------------+
+```
+
+#### Core Lifecycle Principles for LLMOps
+
+* **Data Is Temporary (Ephemeral Writable Layer):**
+  * Any files written inside a container's writable layer (logs, SQLite vector indices, downloaded Hugging Face model caches) vanish permanently when `docker rm` executes.
+  * **Rule:** Always externalize persistent state to **Docker Volumes**, bind mounts, or cloud object storage (S3/GCS).
+
+* **Containers Are Disposable (Immutable Infrastructure):**
+  * Treat containers like cattle, not pets. Never SSH/exec into a running container to patch code or install packages manually—those changes disappear on restart and cause configuration drift.
+  * **Rule:** Fix the `Dockerfile` or code, rebuild a new image, and replace the running container.
+
+* **Exit Codes Tell a Story:**
+  * When a container stops, inspect its exit status via `docker ps -a` and `docker logs <name>` to diagnose why PID 1 terminated:
+    * **`Exit Code 0`:** Clean, intentional finish (e.g., an ingestion batch job completed).
+    * **`Exit Code 1`:** Application error or unhandled Python exception (`ImportError`, missing API key, syntax error).
+    * **`Exit Code 137` (`128 + 9` = `SIGKILL`):** Out-of-Memory (**OOMKilled**) by the Linux kernel—very common when loading large embedding models or unbatched documents without enough container RAM—or force-killed after failing to handle `SIGTERM` within the grace period.
+    * **`Exit Code 143` (`128 + 15` = `SIGTERM`):** Graceful termination requested by Docker or Kubernetes during a rollout or scale-down.
+
+### Running and Debugging Containers
+
+#### Common Failure Symptoms & Fixes
+
+| Symptom | Likely Cause | First Check or Fix |
+| :--- | :--- | :--- |
+| **Exits immediately** (`Exited (1)`) | Startup crash, syntax error, or wrong `CMD`/`ENTRYPOINT` path | Run `docker logs <name>` to inspect the Python traceback or entrypoint error. |
+| **Port not reachable** (`Connection refused` / reset) | Missing `-p` port mapping, or server bound to `127.0.0.1` instead of `0.0.0.0` | Publish port via `-p 8000:8000` and bind server to `--host 0.0.0.0`. |
+| **`ModuleNotFoundError`** | Package missing from `requirements.txt`, wrong Python/venv `PATH`, or `.dockerignore` excluded local modules | Verify `requirements.txt`, check `which python` inside the container, and rebuild (`docker build`). |
+| **API key / config not found** | Secrets/env vars were not injected at container runtime | Pass `--env-file .env` or `-e OPENAI_API_KEY=...` on `docker run`. |
+| **Code changes not visible** | Container is still running from the older cached image tag | Rebuild image (`docker build -t ...`), stop/remove the old container (`docker rm -f <name>`), and start a new one. |
+| **Container killed silently** (`Exited (137)`) | Out-of-Memory (**OOMKilled**) while loading embedding models or large PDFs | Check `docker inspect <name>` (`"OOMKilled": true`) and increase memory limit (`--memory`). |
+| **Need to inspect live state** | Need to verify file paths, mounted volumes, env vars, or network DNS | Open an interactive shell with `docker exec -it <name> sh` *(or `bash`)*. |
+
+#### Essential Diagnostic Commands
+
+* **`docker logs -f --tail 100 <name>`:** Streams live `stdout`/`stderr` output (requires `PYTHONUNBUFFERED=1` so Python logs flush immediately without buffering).
+* **`docker inspect <name>`:** Outputs complete low-level JSON state—including exact `ExitCode`, `OOMKilled` flag, IP address, mounted volume paths, and active `ENV` variables.
+* **`docker stats`:** Real-time dashboard of container CPU, RAM usage vs. limit, and network I/O—critical for catching memory leaks or embedding spikes before OOM crashes occur.
+* **`docker run --rm -it <image> sh`:** Overrides `CMD` to boot a failing image straight into an interactive shell when a crash happens too fast for `docker exec` to attach.
+
+### Containerizing LLM Apps: What Is Different
+
+Standard stateless microservices are small and self-contained. LLM and RAG applications introduce unique constraints around credentials, multi-gigabyte artifacts, network bindings, and cold-start readiness:
+
+#### 1. Keep Keys & Secrets Outside the Image
+* **Rule:** Never `COPY .env` or hardcode provider credentials (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `HF_TOKEN`, vector DB secrets) inside the `Dockerfile`. Inject them at runtime via `--env-file .env`, `-e`, or Kubernetes Secrets.
+* **Why It Matters:** Image layers are immutable and inspectable via `docker history`. Baking keys into an image leaks credentials to anyone with registry pull access and forces an image rebuild every time you rotate an API key.
+
+#### 2. Keep Big Files Out (Model Weights & Datasets)
+* **Rule:** Do not bake multi-gigabyte model weights (`.safetensors`, `.gguf`), embedding checkpoints, or raw document corpora into image layers. Exclude them via `.dockerignore` and mount them at runtime using **Docker Volumes**, Kubernetes Persistent Volumes (PVCs), or dynamic downloads from Hugging Face / S3.
+* **Why It Matters:** Baking 10GB+ weights into an image creates sluggish CI builds, slow registry pushes, and painful cold-start delays when Kubernetes autoscaler pulls the image onto new worker nodes.
+
+#### 3. Bind to `0.0.0.0` and Publish Ports
+* **Rule:** Configure your inference or API server (`uvicorn`, `vllm`, `gradio`) to listen on `0.0.0.0` rather than `127.0.0.1`, document the port with `EXPOSE`, and explicitly publish it at runtime (`-p 8000:8000`).
+* **Why It Matters:** Binding to `127.0.0.1` restricts traffic strictly to processes *inside* the container's loopback interface—making the service unreachable from the host machine, sibling containers in Docker Compose, or Kubernetes Services.
+
+#### 4. Add a Lightweight `/health` Endpoint
+* **Rule:** Implement a dedicated `GET /health` route in FastAPI that returns HTTP `200 OK` without invoking an expensive LLM call (and wire it to Docker's `HEALTHCHECK` and Kubernetes `livenessProbe` / `readinessProbe`).
+* **Why It Matters:** LLM apps often take several seconds to initialize embedding models, tokenizer caches, or vector DB connection pools. A `/health` endpoint ensures orchestrators do not route live user traffic to the container before it is actually ready to serve.
