@@ -829,3 +829,49 @@ A container that builds, maps port `8000`, and responds locally is only a develo
 | **`python:3.11-slim`** | ~150 MB | Standard production base for FastAPI RAG orchestrators, agents, and API gateways. |
 | **`nvidia/cuda:12.x-runtime`** | 3 GB – 8+ GB | GPU-accelerated inference servers (`vLLM`, `TGI`) and local embedding/reranker pods. |
 
+### Choosing a Base Image (LLMOps Selection Matrix)
+
+Selecting the right `FROM` image balances image footprint, C++ wheel compatibility (`numpy`, `torch`, `faiss`, `pydantic`), GPU support, and security posture:
+
+| Base Image | Relative Size | Best For | Watch Out For (LLMOps Caveats) |
+| :--- | :--- | :--- | :--- |
+| **`python:3.11`** *(Full Debian)* | Large (~1.0 GB) | Quick local experiments & heavy source compilation | Ships unnecessary compilers (`gcc`), dev headers, and OS utilities that bloat pulls and expand CVE exposure. |
+| **`python:3.11-slim`** *(Debian Slim)* | Small (~150 MB) | **Default production choice** for FastAPI RAG apps & agent orchestrators | Strips C compilers—pair with a multi-stage builder if a dependency needs `build-essential` to compile wheels. |
+| **`python:3.11-alpine`** | Smallest (~50 MB) | Static Go/Rust binaries, lightweight proxies | Uses `musl libc` instead of Debian `glibc`—breaks pre-compiled PyPI wheels (`torch`, `numpy`, `onnxruntime`), forcing slow C++ builds from source. |
+| **`gcr.io/distroless/python3-debian12`** | Small (~50 MB) | Hardened production runtime stages with strict CVE compliance | Contains **no shell (`/bin/sh`)** or package manager (`apt`), making live debugging (`kubectl exec`) harder and requiring ephemeral debug containers. |
+| **`nvidia/cuda:12.x-runtime-ubuntu22.04`** | Multi-GB (3–8+ GB) | GPU-accelerated model serving (`vLLM`, `TGI`, local embeddings) | Always choose **`-runtime`** over **`-devel`** for production (`-devel` includes full `nvcc` CUDA compilers and headers, adding several extra gigabytes). |
+
+#### Base Image Tagging Best Practice
+* **Pin Exact Versions & OS Releases:** Even `-slim` tags shift over time (e.g., Debian Bookworm vs. Trixie or minor Python security bumps). Pin both the Python patch version and Debian release—such as `python:3.11.11-slim-bookworm`—or pin by SHA-256 digest (`@sha256:...`) so builds stay 100% deterministic across CI and production.
+
+### Layer Hygiene: Three Essential Habits
+
+Because every `RUN` and `COPY` instruction creates an immutable filesystem layer, keeping images lean and builds fast comes down to three disciplined habits:
+
+#### 1. Order Instructions for the Build Cache
+* **Rule:** Copy `requirements.txt` and install Python dependencies *before* copying application source code (`COPY app/ ./app/`).
+* **Code:**
+  ```dockerfile
+  COPY requirements.txt .
+  RUN pip install --no-cache-dir -r requirements.txt
+  COPY app/ ./app/
+  ```
+* **Why It Matters:** Docker invalidates subsequent layers whenever an earlier layer changes. Separating dependency installation from volatile application code ensures heavy AI packages (`torch`, `transformers`, `sentence-transformers`) remain cached across code commits.
+
+#### 2. Do Not Keep `pip`'s Download Cache
+* **Rule:** Always pass `--no-cache-dir` when installing Python packages inside a `Dockerfile` (unless using a BuildKit `--mount=type=cache`).
+* **Code:**
+  ```dockerfile
+  RUN pip install --no-cache-dir -r requirements.txt
+  ```
+* **Why It Matters:** By default, `pip` saves downloaded `.whl` archives in `/root/.cache/pip` inside that image layer—adding hundreds of megabytes or gigabytes of dead weight to your final image.
+
+#### 3. Clean Up Temporary Files in the *Same* `RUN` Layer
+* **Rule:** Chain package installation and cleanup (`rm -rf /var/lib/apt/lists/*`) within a single `RUN` instruction using `&&`.
+* **Code:**
+  ```dockerfile
+  RUN apt-get update && apt-get install -y --no-install-recommends \
+      curl \
+      && rm -rf /var/lib/apt/lists/*
+  ```
+* **Why It Matters:** Docker layers are append-only. If you download `apt` metadata in Layer 3 and run `rm -rf /var/lib/apt/lists/*` in Layer 4, Docker only marks the files as hidden (whiteout) in Layer 4—the original bytes remain permanently stored in Layer 3 and still ship inside the image.
