@@ -996,3 +996,29 @@ CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 * **`COPY --from=builder /install /usr/local`:** Carries only the finished packages into Stage 2—leaving `pip` upgrade caches and any build artifacts behind.
 * **`USER app` + `--chown=app:app`:** Ensures the application runs without `root` privileges and owns its working files cleanly.
 * **`HEALTHCHECK`:** Uses Python's built-in `urllib.request` with a 2-second timeout to verify `/health` responds, avoiding the need to install `curl` in the slim image.
+
+### Measure It: Before and After Optimization
+
+Optimization without measurement is guesswork. Always verify how much footprint you removed between single-stage and multi-stage builds—and prove that no build caches or compilers leaked into the final layers.
+
+#### Inspection & Measurement Commands
+
+```bash
+# Build the optimized multi-stage image
+docker build -t llmops-rag:0.2.0 .
+
+# Compare image tags and total human-readable sizes side by side
+docker images llmops-rag
+
+# Inspect the exact size added by every single Dockerfile layer
+docker history llmops-rag:0.2.0
+
+# Extract the exact raw byte size (useful for CI/CD size-gate checks)
+docker image inspect llmops-rag:0.2.0 --format '{{.Size}}'
+```
+
+#### Useful Analysis Tools
+
+* **`docker history <image>`:** Lists every layer from top to bottom along with its exact size, immediately revealing if an `apt-get` or `pip` cache bloated a layer.
+* **`dive <image>` *(optional CLI tool)*:** Interactive terminal UI that lets you inspect the filesystem diff of each layer and spot wasted space or duplicated files.
+* **`docker system df`:** Summarizes total host disk usage across images, containers, local volumes, and build cache.
