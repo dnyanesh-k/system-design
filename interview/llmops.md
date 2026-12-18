@@ -1022,3 +1022,22 @@ docker image inspect llmops-rag:0.2.0 --format '{{.Size}}'
 * **`docker history <image>`:** Lists every layer from top to bottom along with its exact size, immediately revealing if an `apt-get` or `pip` cache bloated a layer.
 * **`dive <image>` *(optional CLI tool)*:** Interactive terminal UI that lets you inspect the filesystem diff of each layer and spot wasted space or duplicated files.
 * **`docker system df`:** Summarizes total host disk usage across images, containers, local volumes, and build cache.
+
+### Data That Survives: Volumes and Mounts
+
+Because a container's writable layer is destroyed when the container is removed, stateful LLMOps workloads require explicit storage mounts:
+
+#### Storage Options Comparison
+
+| Mount Type | Where Data Lives | Best Use Case in LLMOps | CLI Flag Example |
+| :--- | :--- | :--- | :--- |
+| **Named Volume** | Managed by Docker on the host filesystem (`/var/lib/docker/volumes/`) | Persistent vector databases (`Qdrant`, `pgvector`, `Chroma`), Hugging Face model caches, and SQLite state | `-v qdrant_data:/qdrant/storage` |
+| **Bind Mount** | Any explicit path on the host machine | Live source code hot-reloading and read-only (`:ro`) config files during local development | `-v ./config:/app/config:ro` |
+| **`tmpfs` Mount** | Host RAM only (never written to disk; wiped on container stop) | Scratch files, temporary audio/PDF parsing chunks, or decrypted secrets | `--tmpfs /tmp` |
+| **Container Layer** *(Default)* | Ephemeral Copy-on-Write layer tied to one container | Short-lived runtime temp files you never need to keep | *(None — default behavior)* |
+
+#### LLMOps Storage Best Practices
+
+* **Golden Rule:** *If losing the data on a container restart or upgrade would hurt, put it in a **Volume**.*
+* **Cache Hugging Face / Embedding Models in Volumes:** Mount `/root/.cache/huggingface` (or `/home/app/.cache/huggingface`) to a named volume (`-v hf_cache:/home/app/.cache/huggingface`) so restarting or rebuilding your inference container doesn't re-download gigabytes of model weights.
+* **Use `:ro` (Read-Only) for Config Bind Mounts:** Appending `:ro` (e.g., `-v ./prompts:/app/prompts:ro`) prevents a compromised container from modifying host configuration files.
