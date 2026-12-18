@@ -1076,3 +1076,56 @@ docker volume ls
 ```
 
 > **Pro Tip:** When running containers as a non-root `USER` (e.g., `app`), pre-create the volume or ensure the target mount directory inside the image is owned by `app:app`, otherwise Docker initializes an empty volume owned by `root` and causes `PermissionError` when your app tries to write cache files or logs.
+
+### Container Networking: Talk by Name
+
+Containers connected to a **user-defined bridge network** automatically discover and communicate with each other using their container names as hostnames via Docker's embedded DNS server (`127.0.0.11`).
+
+#### Bridge Network Topology Diagram
+
+```text
+Host Machine (Port 8000 exposed via -p 8000:8000)
+  |
+  v
++-------------------------------------------------------------------+
+
+|               User-Defined Bridge Network: llmnet                 |
+|                  (Built-in Docker DNS Resolution)                 |
+|                                                                   |
+|  +-----------------------+    http://qdrant:6333    +-----------+ |
+|  |         app           | -----------------------> |  qdrant   | |
+|  |   FastAPI (:8000)     |    (Internal DNS)        |  (:6333)  | |
+|  +-----------------------+                          +-----------+ |
+|                                                      (No -p port  |
+|                                                      needed on    |
+|                                                      host!)       |
++-------------------------------------------------------------------+
+```
+
+#### Hands-On Bridge Network Setup
+
+```bash
+# 1. Create an isolated user-defined bridge network
+docker network create llmnet
+
+# 2. Start Qdrant attached to llmnet (note: no -p flag needed for internal-only DBs!)
+docker run -d \
+  --network llmnet \
+  --name qdrant \
+  -v qdrant_data:/qdrant/storage \
+  qdrant/qdrant:v1.12.4
+
+# 3. Start the FastAPI RAG app on the same network and reference Qdrant by name
+docker run -d \
+  --network llmnet \
+  --name api \
+  -e QDRANT_URL=http://qdrant:6333 \
+  -p 8000:8000 \
+  llmops-rag:0.2.0
+```
+
+#### Key Networking Rules & Gotchas
+
+* **The `localhost` Trap:** Inside a container, `localhost` (`127.0.0.1`) always refers to **that specific container's own loopback interface**—never your host laptop and never a sibling container. Always use the target container's name (e.g., `http://qdrant:6333`).
+* **Keep Internal Services Off the Host Network:** Because `app` and `qdrant` share `llmnet`, Qdrant does not need `-p 6333:6333` published to the host machine—reducing external network exposure while allowing `app` to reach port `6333` internally.
+* **User-Defined Bridge vs. Default `bridge`:** Always create a custom network (`docker network create llmnet`). Docker's legacy default `bridge` network does **not** support automatic container-name DNS resolution.
