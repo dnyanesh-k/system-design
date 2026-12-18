@@ -940,3 +940,59 @@ A multi-stage build uses two `FROM` instructions inside a single `Dockerfile`. I
   * Starts from a brand-new, clean `python:3.11-slim` base image.
   * Uses `COPY --from=builder /opt/venv /opt/venv` to pull over only the finished virtual environment.
   * Copies the application source code, configures a non-root user and `HEALTHCHECK`, and produces the final lightweight image you push to your registry.
+
+### The Production `Dockerfile`
+
+#### Complete Multi-Stage `Dockerfile`
+
+```dockerfile
+# ==============================================================================
+# STAGE 1: Builder (Installs dependencies into an isolated prefix directory)
+# ==============================================================================
+FROM python:3.11-slim AS builder
+
+RUN pip install --no-cache-dir --upgrade pip
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+
+# ==============================================================================
+# STAGE 2: Runtime (Clean slim image, non-root user, and built-in healthcheck)
+# ==============================================================================
+FROM python:3.11-slim AS runtime
+
+ENV PYTHONUNBUFFERED=1
+
+# Create a dedicated non-root system user
+RUN useradd --system app
+
+WORKDIR /app
+
+# Copy ONLY the installed Python packages from Stage 1 into /usr/local
+COPY --from=builder /install /usr/local
+
+# Copy application code and static assets owned by the non-root user
+COPY --chown=app:app main.py .
+COPY --chown=app:app docs/ ./docs/
+
+# Drop root privileges for all subsequent instructions and runtime
+USER app
+
+EXPOSE 8000
+
+# Built-in health check using Python's standard library (no curl needed)
+HEALTHCHECK --interval=15s --timeout=3s --start-period=10s \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+---
+
+#### Key Parts Explained
+
+* **`AS builder`:** Names the first stage so Stage 2 can reference and copy files directly from it while discarding everything else.
+* **`--prefix=/install` (or `/opt/venv`):** Installs all Python packages and CLI binaries (`uvicorn`) into one clean directory instead of scattering them across system folders.
+* **`COPY --from=builder /install /usr/local`:** Carries only the finished packages into Stage 2—leaving `pip` upgrade caches and any build artifacts behind.
+* **`USER app` + `--chown=app:app`:** Ensures the application runs without `root` privileges and owns its working files cleanly.
+* **`HEALTHCHECK`:** Uses Python's built-in `urllib.request` with a 2-second timeout to verify `/health` responds, avoiding the need to install `curl` in the slim image.
