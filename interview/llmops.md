@@ -1041,3 +1041,38 @@ Because a container's writable layer is destroyed when the container is removed,
 * **Golden Rule:** *If losing the data on a container restart or upgrade would hurt, put it in a **Volume**.*
 * **Cache Hugging Face / Embedding Models in Volumes:** Mount `/root/.cache/huggingface` (or `/home/app/.cache/huggingface`) to a named volume (`-v hf_cache:/home/app/.cache/huggingface`) so restarting or rebuilding your inference container doesn't re-download gigabytes of model weights.
 * **Use `:ro` (Read-Only) for Config Bind Mounts:** Appending `:ro` (e.g., `-v ./prompts:/app/prompts:ro`) prevents a compromised container from modifying host configuration files.
+
+### Where We Need Volumes in LLMOps
+
+In production AI stacks, stateless compute containers (APIs and inference workers) should remain disposable while stateful artifacts live in persistent **Docker Volumes**:
+
+#### Key LLMOps Volume Use Cases
+
+1. **Vector Database Storage (`Qdrant` / `pgvector` / `Chroma`):**
+   * Stores vector embeddings, HNSW indices, and metadata payloads outside the container so ingested knowledge bases survive container restarts, crashes, and version upgrades.
+2. **Model & Embedding Cache (`Hugging Face`):**
+   * Local embedding models, rerankers, and LLM weights (`.safetensors`, `.gguf`) span gigabytes. Mounting `/home/app/.cache/huggingface` (or `/root/.cache/huggingface`) to a volume ensures models are downloaded once and reused across container rebuilds.
+3. **Compliance & Audit Logs:**
+   * Persists structured JSON request/response logs, prompt traces, and guardrail audit trails outside the ephemeral container lifecycle for debugging and compliance reviews.
+
+#### Hands-On Volume Lifecycle Commands
+
+```bash
+# 1. Create an explicit named volume managed by Docker
+docker volume create qdrant_data
+
+# 2. Run Qdrant with its storage directory mounted to the persistent volume
+docker run -d \
+  --name qdrant \
+  -p 6333:6333 \
+  -v qdrant_data:/qdrant/storage \
+  qdrant/qdrant:v1.12.4
+
+# 3. Force-remove the container — the container vanishes, but the volume persists
+docker rm -f qdrant
+
+# 4. Verify the volume and all indexed vectors remain intact on the host
+docker volume ls
+```
+
+> **Pro Tip:** When running containers as a non-root `USER` (e.g., `app`), pre-create the volume or ensure the target mount directory inside the image is owned by `app:app`, otherwise Docker initializes an empty volume owned by `root` and causes `PermissionError` when your app tries to write cache files or logs.
