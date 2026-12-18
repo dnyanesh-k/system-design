@@ -782,3 +782,50 @@ Standard stateless microservices are small and self-contained. LLM and RAG appli
 #### 4. Add a Lightweight `/health` Endpoint
 * **Rule:** Implement a dedicated `GET /health` route in FastAPI that returns HTTP `200 OK` without invoking an expensive LLM call (and wire it to Docker's `HEALTHCHECK` and Kubernetes `livenessProbe` / `readinessProbe`).
 * **Why It Matters:** LLM apps often take several seconds to initialize embedding models, tokenizer caches, or vector DB connection pools. A `/health` endpoint ensures orchestrators do not route live user traffic to the container before it is actually ready to serve.
+
+### Module Overview & Core Pillars
+
+Productionizing LLM and RAG containers requires moving beyond basic builds to minimize image footprint, persist stateful data outside ephemeral layers, enforce least-privilege security, and catch vulnerabilities before deployment:
+
+| Pillar | Mechanism | LLMOps Production Impact |
+| :--- | :--- | :--- |
+| **Smaller** | **Multi-stage builds** | Strips build compilers (`gcc`), package caches, and dev tools—reducing image size and accelerating Kubernetes node pulls during autoscaling. |
+| **Persistent** | **Volumes & Networks** | Decouples Hugging Face model weights, local vector indices, and logs from the container's ephemeral writable layer while isolating service-to-service traffic. |
+| **Secret-Safe** | **Runtime secrets & BuildKit mounts** | Keeps API keys (`OPENAI_API_KEY`, `HF_TOKEN`) and private registry credentials out of immutable image layers and `docker history`. |
+| **Hardened** | **Non-root `USER` & minimal capabilities** | Enforces least privilege (`UID != 0`), read-only root filesystems, and dropped Linux capabilities to contain blast radius from prompt-injection or API exploits. |
+| **Scanned** | **Trivy vulnerability scanning** | Audits OS packages and Python dependencies (`requirements.txt` / `uv.lock`) for High/Critical CVEs in CI before pushing images to GHCR or AWS ECR. |
+
+### From "Works Locally" to Production-Ready
+
+#### Baseline vs. Production Gaps
+
+A container that builds, maps port `8000`, and responds locally is only a development prototype. Shipping a baseline `Dockerfile` directly to production introduces four critical risks:
+
+| Gap | What Happens in a Naive Build | Production Risk |
+| :--- | :--- | :--- |
+| **Too Big** | Compilers (`gcc`), package headers, and `pip` caches ship inside the final image. | Bloated multi-GB artifacts slow down CI/CD pushes, node pulls, and pod autoscaling. |
+| **Runs as `root`** | Default container user is `UID 0` (`root`). | Any RCE vulnerability in your API, dependency, or agent tool execution grants full root control inside the container. |
+| **No Health Signal** | Process PID 1 is alive, so Docker/K8s assumes the app is healthy. | A deadlocked event loop or stuck model loader continues receiving live user traffic instead of triggering an automated restart. |
+| **Unknown CVEs** | Base OS packages and Python wheels (`torch`, `cryptography`, `urllib3`) are never audited. | Known critical vulnerabilities deploy silently into production environments. |
+
+---
+
+#### Why Image Size Matters for LLM Apps
+
+1. **Pull Time (Deployment Velocity):**
+   * Every ephemeral CI runner and new Kubernetes worker node must pull uncached image layers from the registry (ECR/GHCR). Multi-gigabyte images turn routine deployments into multi-minute bottlenecks.
+2. **Start & Scale-Out Latency (HPA / KEDA):**
+   * Horizontal pod autoscaling under traffic spikes is gated by `ImagePull` time. Smaller images drastically reduce cold-start latency when spinning up new inference or RAG API replicas.
+3. **Reduced Attack Surface:**
+   * Every OS binary (`curl`, `gcc`, `apt`, `perl`) shipped in the runtime image is another potential source of CVEs. Removing unused packages directly reduces security audit findings.
+4. **Storage & Egress Bandwidth Costs:**
+   * Cloud registries (AWS ECR, GCP Artifact Registry) and cross-AZ data transfers bill per gigabyte stored and pulled—multiplied across dozens of tagged releases in CI/CD.
+
+##### Base Image Footprint Reference (`docker images`)
+
+| Base Image Variant | Approximate Size | Typical LLMOps Use Case |
+| :--- | :--- | :--- |
+| **`python:3.11` (Full Debian)** | ~1.0 GB | Local debugging only (contains full compilers, dev headers, and OS tools). |
+| **`python:3.11-slim`** | ~150 MB | Standard production base for FastAPI RAG orchestrators, agents, and API gateways. |
+| **`nvidia/cuda:12.x-runtime`** | 3 GB – 8+ GB | GPU-accelerated inference servers (`vLLM`, `TGI`) and local embedding/reranker pods. |
+
