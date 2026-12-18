@@ -905,3 +905,38 @@ Dockerfile
 
 #### Golden Rule
 Never allow `.env` files or private keys to enter the build context, and explicitly copy only the specific folders your application needs at runtime (`COPY app/ ./app/`) rather than using `COPY . .`.
+
+### Multi-Stage Builds: Build, Then Ship
+
+A multi-stage build uses two `FROM` instructions inside a single `Dockerfile`. It separates heavy dependency compilation from the clean runtime environment so build tools never reach production.
+
+#### Multi-Stage Build Flow Diagram
+
+```text
++-----------------------------------+          +-----------------------------------+
+
+|         STAGE 1: builder          |          |         STAGE 2: runtime          |
+|      (Temporary Workspace)        |          |     (Final Production Image)      |
++-----------------------------------+          +-----------------------------------+
+
+| - Base image with pip & compilers |          | - Fresh python:3.11-slim image    |
+| - Create /opt/venv virtualenv     |          | - Copy ONLY /opt/venv             |
+| - Install all Python dependencies | -------> | - Copy app/ source code           |
+| - C/C++ build tools allowed here  |  COPY    | - Non-root user & HEALTHCHECK     |
++-----------------------------------+  --from  +-----------------------------------+
+
+                 |                                               |
+                 v                                               v
+    [ Discarded after build ]                       [ Pushed to Registry & Shipped ]
+```
+
+#### How Each Stage Works
+
+* **Stage 1 (`builder`):**
+  * Starts from a base image containing `pip` and any necessary C/C++ compilers (`build-essential`, `build tools`).
+  * Creates an isolated virtual environment (`/opt/venv`) and installs all Python dependencies into it.
+  * Once the build finishes, this entire stage—along with its compilers, caches, and intermediate files—is thrown away.
+* **Stage 2 (`runtime`):**
+  * Starts from a brand-new, clean `python:3.11-slim` base image.
+  * Uses `COPY --from=builder /opt/venv /opt/venv` to pull over only the finished virtual environment.
+  * Copies the application source code, configures a non-root user and `HEALTHCHECK`, and produces the final lightweight image you push to your registry.
