@@ -1382,3 +1382,59 @@ docker inspect --format '{{.State.Health.Status}}' rag
 **Interview takeaway:**
 
 `HEALTHCHECK` detects application health, not just whether the container process is running. Docker reports `starting`, `healthy`, or `unhealthy`, but health status alone does not trigger an automatic restart.
+
+### Trivy: Scan Before You Ship
+
+Trivy is a vulnerability scanner used to identify security risks in container images, dependencies, secrets, and configuration files before deployment.
+
+#### 1. What Does Trivy Scan?
+
+| Scan Type | What It Checks |
+|---|---|
+| OS Packages | Vulnerabilities in Debian or Alpine packages from the base image. |
+| Language Dependencies | Vulnerabilities in Python packages from `requirements.txt`. |
+| Secrets | Accidentally exposed API keys, passwords, and tokens in files. |
+| Misconfigurations | Risky Dockerfile and Kubernetes configurations. |
+
+#### 2. Severity Levels
+
+Trivy classifies findings into four main severity levels:
+
+- `LOW` → Low-risk vulnerabilities.
+- `MEDIUM` → Moderate security risks.
+- `HIGH` → Serious security vulnerabilities.
+- `CRITICAL` → Severe vulnerabilities requiring immediate attention.
+
+#### 3. Scan Docker Image
+
+```bash
+trivy image llmops-rag:0.1.0
+```
+
+Scan only HIGH and CRITICAL vulnerabilities:
+
+```bash
+trivy image --severity HIGH,CRITICAL llmops-rag:0.1.0
+```
+
+Fail the build if HIGH or CRITICAL vulnerabilities are found:
+
+```bash
+trivy image \
+  --exit-code 1 \
+  --severity HIGH,CRITICAL \
+  llmops-rag:0.1.0
+```
+
+#### 4. CI/CD Best Practice
+
+- Scan the image before pushing it to the container registry.
+- Prioritize HIGH and CRITICAL vulnerabilities that have available fixes.
+- Fix vulnerabilities by updating vulnerable packages or using patched base images.
+- Integrate Trivy into CI/CD so vulnerable images do not reach production.
+
+**Interview takeaway:**
+
+Trivy shifts security scanning left by detecting vulnerabilities during the build pipeline rather than after deployment.
+
+Most teams configure CI/CD to fail on HIGH and CRITICAL vulnerabilities with available fixes, using a defined exception policy for accepted risks.
