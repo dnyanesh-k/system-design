@@ -1282,7 +1282,7 @@ Never use the following instructions for sensitive data in a `Dockerfile`:
   RUN --mount=type=secret,id=tok \
       pip install --index-url https://\$(cat /run/secrets/tok)@https://private-repo.com my-package
   ```
-  
+
 ### Harden the Container at Runtime
 
 Runtime hardening reduces the impact of a compromised container by restricting filesystem access, Linux capabilities, privileges, and resource usage.
@@ -1327,3 +1327,58 @@ Kubernetes enforces the same security principle using `runAsNonRoot: true`.
 **Interview takeaway:**
 
 Container hardening follows the principle of least privilege: run as a non-root user, restrict filesystem writes, drop unnecessary capabilities, prevent privilege escalation, and enforce CPU and memory limits.
+
+### Docker HEALTHCHECK: Is It Actually Working?
+
+`HEALTHCHECK` monitors whether an application inside a container is responding correctly.
+
+#### 1. Configure HEALTHCHECK in Dockerfile
+
+```dockerfile
+HEALTHCHECK --interval=15s \
+  --timeout=3s \
+  --start-period=10s \
+  --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"
+```
+
+#### 2. HEALTHCHECK Parameters
+
+| Parameter | Meaning |
+|---|---|
+| `--interval=15s` | Run health check every 15 seconds. |
+| `--timeout=3s` | Health check fails if it takes longer than 3 seconds. |
+| `--start-period=10s` | Allow 10 seconds for application startup. |
+| `--retries=3` | Mark container unhealthy after 3 consecutive failures. |
+
+#### 3. Health Status
+
+Docker maintains three health states:
+
+- `starting` → Application is within its startup period or health checks are pending.
+- `healthy` → Health check is succeeding.
+- `unhealthy` → Health check has failed the configured number of consecutive times.
+
+Check health status:
+
+```bash
+docker ps
+````
+
+Get exact health status:
+
+```bash
+docker inspect --format '{{.State.Health.Status}}' rag
+```
+
+#### 4. Design Best Practices
+
+- `/health` → Lightweight liveness endpoint that checks whether the application is responding.
+- `/ready` → Readiness endpoint that checks whether dependencies like Qdrant are available.
+- Use Python's `urllib` instead of `curl` when slim Docker images do not include curl.
+- `start-period` gives the application time to initialize before failures count toward the retry limit.
+- Docker reports container health status but does not automatically restart an unhealthy container.
+
+**Interview takeaway:**
+
+`HEALTHCHECK` detects application health, not just whether the container process is running. Docker reports `starting`, `healthy`, or `unhealthy`, but health status alone does not trigger an automatic restart.
