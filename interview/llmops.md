@@ -1507,3 +1507,239 @@ A typical security workflow:
 Trivy acts as a security gate in CI/CD. The pipeline uses its exit code to prevent images with vulnerabilities above the configured threshold from being released.
 
 **Important:** Exit code 0 does not guarantee an image is vulnerability-free. It only means no findings matched the configured scan and failure criteria.
+
+### What to Do with Trivy Findings
+
+Follow this security workflow to identify, fix, and verify vulnerabilities before shipping a Docker image.
+
+#### 1. Vulnerability Remediation Workflow
+
+```text
+Build → Scan → Triage → Fix → Rebuild → Rescan → Push
+```
+
+1. **Build:** Build the Docker image.
+2. **Scan:** Run `trivy image` to identify vulnerabilities.
+3. **Triage:** Check severity, affected packages, and whether a fix is available.
+4. **Fix:** Update vulnerable packages or the base image.
+5. **Rebuild:** Build a new Docker image with the fixes.
+6. **Rescan:** Run Trivy again to verify that vulnerabilities are resolved.
+7. **Push:** Push the approved image to the container registry.
+
+#### 2. How to Handle Different Findings
+
+| Finding | Action |
+|---|---|
+| Base image CVE | Move to a newer slim tag or rebuild with patched OS packages. |
+| Python dependency CVE | Update the pinned version in `requirements.txt`, rerun tests and the evaluation gate. |
+| No fix available | Document it in `.trivyignore` with a justification and review date. |
+
+#### 3. Rescan After Fixing
+
+```bash
+# Rebuild image
+docker build -t llmops-rag:0.1.1 .
+
+# Rescan image
+trivy image \
+  --severity HIGH,CRITICAL \
+  --ignore-unfixed \
+  --exit-code 1 \
+  llmops-rag:0.1.1
+
+# Run application tests and evaluation gate
+pytest
+```
+
+Only push the image after it passes the required security and testing gates.
+
+#### 4. Important Best Practices
+
+- Never assume updating a package automatically fixes the vulnerability; always rescan.
+- Keep dependency versions pinned.
+- Document accepted vulnerabilities in `.trivyignore` with reasons and review dates.
+- Avoid blindly ignoring vulnerabilities just to make the pipeline pass.
+- Scan the final image that will actually be deployed.
+
+**Interview takeaway:**
+
+Trivy scanning is not a one-time activity. Every fix requires rebuilding and rescanning the image to verify remediation before pushing it to the registry.
+
+### Tag and Push Docker Image to a Registry
+
+A container registry stores Docker images so they can be pulled and deployed across different environments.
+
+Example: GitHub Container Registry (GHCR).
+
+#### 1. Authenticate with GHCR
+
+Log in using a Personal Access Token (PAT), not your GitHub password.
+
+```bash
+echo "$GHCR_TOKEN" | docker login ghcr.io \
+  -u YOUR_USER \
+  --password-stdin
+```
+
+- Create a GitHub Personal Access Token with package write permissions.
+- Store the token securely in a password manager or secrets manager.
+- Use `--password-stdin` to avoid exposing the token in shell history or command arguments.
+
+#### 2. Tag the Docker Image
+
+A single Docker image can have multiple tags.
+
+```bash
+# Version tag
+docker tag llmops-rag:0.1.0 \
+  ghcr.io/YOUR_USER/llmops-rag:0.1.0
+
+# Version + Git commit for traceability
+docker tag llmops-rag:0.1.0 \
+  ghcr.io/YOUR_USER/llmops-rag:0.1.0-a1b2c3d
+```
+
+#### 3. Push Image to Registry
+
+```bash
+docker push ghcr.io/YOUR_USER/llmops-rag:0.1.0
+
+docker push ghcr.io/YOUR_USER/llmops-rag:0.1.0-a1b2c3d
+```
+
+#### 4. Docker Image Tagging Best Practices
+
+| Tag | Purpose |
+|---|---|
+| `0.1.0` | Semantic version for releases. |
+| `0.1.0-a1b2c3d` | Version + Git commit for traceability. |
+| `latest` | Points to a mutable image tag; avoid relying on it in production. |
+| Image digest | Identifies an exact image using its content hash. |
+
+#### 5. Verify the Image
+
+```bash
+docker pull ghcr.io/YOUR_USER/llmops-rag:0.1.0
+
+docker image inspect \
+  ghcr.io/YOUR_USER/llmops-rag:0.1.0
+```
+
+#### 6. Important Concepts
+
+- **Version tag:** Identifies a specific application release.
+- **Commit tag:** Helps trace an image back to its source code.
+- **Latest tag:** Can point to different images over time.
+- **Digest:** Provides immutable image identification.
+
+Example of pulling an image using its digest:
+
+```bash
+docker pull ghcr.io/YOUR_USER/llmops-rag@sha256:IMAGE_DIGEST
+```
+
+**Interview takeaway:**
+
+Build, scan, test, tag, and push the approved Docker image to a registry. Use version and commit-based tags for traceability, and digest pinning for exact image identification in production.
+
+### Docker Troubleshooting: When Something Breaks
+
+Common Docker issues, their likely causes, and commands to investigate them.
+
+#### 1. Common Problems and Solutions
+
+| Symptom | Likely Cause | How to Check / Fix |
+|---|---|---|
+| Container exits immediately | Wrong `CMD` or missing file in final image stage. | `docker logs rag` |
+| Permission denied | Files owned by root while running as non-root `app`. | Use `COPY --chown=app:app` |
+| Cannot reach Qdrant | Using `localhost` instead of the service name or containers are on different networks. | `docker network inspect` |
+| Read-only filesystem error | Application writes outside `/tmp`. | Use `--tmpfs /tmp` or configure writable storage. |
+| Container marked unhealthy | Wrong port, endpoint path, or failing health check. | `docker inspect rag` |
+
+#### 2. Useful Troubleshooting Commands
+
+```bash
+# Check container status
+docker ps -a
+
+# Check application logs
+docker logs rag
+
+# Follow logs continuously
+docker logs -f rag
+
+# Inspect container configuration and state
+docker inspect rag
+
+# Check health status
+docker inspect --format '{{.State.Health.Status}}' rag
+
+# Execute a shell inside a running container
+docker exec -it rag sh
+
+# Inspect Docker networks
+docker network inspect NETWORK_NAME
+
+# Check port mappings
+docker port rag
+```
+
+#### 3. Important Fixes
+
+**Permission issues:**
+
+```dockerfile
+COPY --chown=app:app . /app
+USER app
+```
+
+**Container communication:**
+
+Use the service name instead of `localhost` when communicating between containers on the same Docker network.
+
+```text
+QDRANT_URL=http://qdrant:6333
+```
+
+**Read-only filesystem:**
+
+```bash
+docker run --read-only --tmpfs /tmp ...
+```
+
+#### 4. Recommended Troubleshooting Order
+
+1. **Logs:** Check `docker logs rag` for startup errors and exceptions.
+2. **Ports and bind address:** Verify port mapping and ensure the application listens on `0.0.0.0`, not just `127.0.0.1`, inside the container.
+3. **Container inspection:** Check configuration, exit code, and health status using `docker inspect`.
+4. **Shell access:** Use `docker exec -it rag sh` to investigate files, permissions, and environment variables inside a running container.
+5. **Network:** Inspect Docker networks and verify service-to-service connectivity.
+
+**Interview takeaway:**
+
+Start with container logs, then verify port mapping and bind address, inspect container configuration, and finally use `docker exec` and network inspection to isolate the issue.
+
+**Q1. In a multi-stage build, what happens to the builder stage?**
+
+The builder stage is not included in the final image unless explicitly copied into it. Only selected artifacts are copied from the builder stage using `COPY --from=builder`. This keeps the production image smaller and reduces its attack surface.
+
+**Q2. Which mount type should hold Qdrant's data?**
+
+Already covered by the Docker volume concept: use a **named volume** for persistent Qdrant data.
+
+```
+docker run -v qdrant_data:/qdrant/storage qdrant/qdrant
+```
+
+**Q3. How does the app reach Qdrant on a user-defined network?**
+
+Already covered: use the container/service name as the hostname.
+
+**Q4. Why does deleting a secret in a later RUN not make it safe?**
+
+Docker creates a separate image layer for each `RUN` instruction. Deleting a secret in a later layer does not remove it from the previous layer, so it may still be recoverable from the image.
+
+**Q5. What does a typical Trivy gate fail on?**
+
+Already covered: HIGH and CRITICAL vulnerabilities with available fixes, configured using `--severity HIGH,CRITICAL --ignore-unfixed --exit-code 1`.
+
