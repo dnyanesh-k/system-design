@@ -875,3 +875,33 @@ Because every `RUN` and `COPY` instruction creates an immutable filesystem layer
       && rm -rf /var/lib/apt/lists/*
   ```
 * **Why It Matters:** Docker layers are append-only. If you download `apt` metadata in Layer 3 and run `rm -rf /var/lib/apt/lists/*` in Layer 4, Docker only marks the files as hidden (whiteout) in Layer 4—the original bytes remain permanently stored in Layer 3 and still ship inside the image.
+
+### Keep the Build Context Clean: `.dockerignore`
+
+#### Why `.dockerignore` Matters
+
+* **Faster Build Transfers:** Before building an image, the Docker CLI sends the entire directory (the build context) to the Docker daemon. Excluding large folders like `.venv` or local datasets speeds up this transfer significantly.
+* **Prevents Secret Leaks:** Excluding `.env` files and local credentials stops sensitive API keys from accidentally entering image layers if someone runs `COPY . .`.
+* **Protects the Build Cache:** Changes to ignored files (such as `README.md` or unit tests) will no longer invalidate your `COPY` layer cache during rebuilds.
+* **Works Like `.gitignore`:** It uses the exact same pattern-matching syntax as `.gitignore`, but controls what Docker sees during `docker build`.
+
+#### Recommended `.dockerignore` Template
+
+```text
+.git
+.gitignore
+.venv
+__pycache__/
+*.pyc
+.env
+.env.*
+tests/
+terraform/
+k8s/
+*.md
+Dockerfile
+.dockerignore
+```
+
+#### Golden Rule
+Never allow `.env` files or private keys to enter the build context, and explicitly copy only the specific folders your application needs at runtime (`COPY app/ ./app/`) rather than using `COPY . .`.
