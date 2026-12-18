@@ -1282,3 +1282,48 @@ Never use the following instructions for sensitive data in a `Dockerfile`:
   RUN --mount=type=secret,id=tok \
       pip install --index-url https://\$(cat /run/secrets/tok)@https://private-repo.com my-package
   ```
+  
+### Harden the Container at Runtime
+
+Runtime hardening reduces the impact of a compromised container by restricting filesystem access, Linux capabilities, privileges, and resource usage.
+
+#### 1. Run Container with Security Restrictions
+
+```bash
+docker run -d --name rag \
+  --read-only \
+  --tmpfs /tmp \
+  --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --memory 512m \
+  --cpus 1 \
+  -p 127.0.0.1:8000:8000 \
+  --env-file .env \
+  llmops-rag:0.1.0
+```
+
+#### 2. Important Security Options
+
+| Option | Purpose |
+|---|---|
+| `--read-only` | Prevents modifications to the container's root filesystem. |
+| `--tmpfs /tmp` | Provides temporary writable storage for `/tmp`. |
+| `--cap-drop ALL` | Removes unnecessary Linux capabilities. |
+| `--security-opt no-new-privileges` | Prevents processes from gaining additional privileges. |
+| `--memory 512m` | Limits container memory to 512 MB. |
+| `--cpus 1` | Limits container CPU usage to 1 CPU. |
+| `-p 127.0.0.1:8000:8000` | Exposes the application only on localhost. |
+
+#### 3. Why Run as Non-Root?
+
+- The Dockerfile already sets `USER app`.
+- If the application is compromised, the attacker operates as an unprivileged user inside the container rather than root.
+- This reduces the potential impact of container compromise.
+
+#### 4. Kubernetes Equivalent
+
+Kubernetes enforces the same security principle using `runAsNonRoot: true`.
+
+**Interview takeaway:**
+
+Container hardening follows the principle of least privilege: run as a non-root user, restrict filesystem writes, drop unnecessary capabilities, prevent privilege escalation, and enforce CPU and memory limits.
