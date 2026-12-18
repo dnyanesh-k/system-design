@@ -1438,3 +1438,72 @@ trivy image \
 Trivy shifts security scanning left by detecting vulnerabilities during the build pipeline rather than after deployment.
 
 Most teams configure CI/CD to fail on HIGH and CRITICAL vulnerabilities with available fixes, using a defined exception policy for accepted risks.
+
+### Running Trivy and Reading the Report
+
+Trivy can scan container images and project files to identify vulnerabilities, exposed secrets, and security misconfigurations.
+
+#### 1. Scan Everything in a Docker Image
+
+```bash
+trivy image llmops-rag:0.1.0
+```
+
+Displays all detected vulnerabilities, including LOW, MEDIUM, HIGH, and CRITICAL findings.
+
+#### 2. Apply a Security Gate
+
+```bash
+trivy image --severity HIGH,CRITICAL \
+  --ignore-unfixed \
+  --exit-code 1 \
+  llmops-rag:0.1.0
+```
+
+- `--severity HIGH,CRITICAL` → Report only HIGH and CRITICAL vulnerabilities.
+- `--ignore-unfixed` → Ignore vulnerabilities without an available fix.
+- `--exit-code 1` → Return exit code 1 if matching findings exist.
+
+#### 3. Scan the Project Folder
+
+```bash
+trivy fs --scanners vuln,secret,misconfig .
+```
+
+Scans the current project directory for:
+
+- `vuln` → Vulnerable software dependencies.
+- `secret` → Exposed API keys, passwords, and tokens.
+- `misconfig` → Insecure configuration in Dockerfiles and Kubernetes manifests.
+
+#### 4. How to Read a Trivy Finding
+
+| Field | Meaning |
+|---|---|
+| Library | Name of the vulnerable package. |
+| Vulnerability | CVE identifier associated with the vulnerability. |
+| Installed Version | Currently installed package version. |
+| Fixed Version | Version containing the available security fix. |
+| Severity | LOW, MEDIUM, HIGH, or CRITICAL. |
+| References | Links to vulnerability details and remediation guidance. |
+
+#### 5. Understanding Exit Codes
+
+- `Exit code 0` → No findings matched the configured failure threshold.
+- `Exit code 1` → Matching findings were detected; the CI pipeline can fail.
+
+#### 6. CI/CD Integration
+
+A typical security workflow:
+
+1. Build the Docker image.
+2. Run Trivy image scan.
+3. Check HIGH and CRITICAL vulnerabilities with available fixes.
+4. Fail the pipeline if the security gate is violated.
+5. Push and deploy only approved images.
+
+**Interview takeaway:**
+
+Trivy acts as a security gate in CI/CD. The pipeline uses its exit code to prevent images with vulnerabilities above the configured threshold from being released.
+
+**Important:** Exit code 0 does not guarantee an image is vulnerability-free. It only means no findings matched the configured scan and failure criteria.
