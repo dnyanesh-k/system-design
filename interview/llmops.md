@@ -1140,3 +1140,145 @@ docker run -d \
 | `(no -p)` | Reachable only by containers on the same network | Not published |
 
 Two sides, two bind addresses. The app inside the container must listen on `0.0.0.0` to be reachable. The published port on the host should be `127.0.0.1` unless you mean to share it.
+
+
+### Docker Configuration: ARG, ENV and Runtime Variables
+
+Docker supports different ways to configure variables depending on when they are needed.
+
+| Mechanism | When it exists | Visible in image? | Use it for |
+|---|---|---|---|
+| `ARG` | Build time only | Yes, potentially in Docker history | Build versions, build flags |
+| `ENV` | Build time and runtime | Yes, in image configuration | Default values like `PORT` |
+| `-e KEY=value` | Runtime only | No, not stored in image | Per-container environment settings |
+| `--env-file .env` | Runtime only | No, provided the file stays outside the image | Multiple variables, local development |
+
+#### 1. ARG (Build-time Variables)
+
+- Used during Docker image build.
+- Declared using `ARG` in the Dockerfile.
+- Available only during the build process unless explicitly persisted.
+- Useful for build arguments such as application versions or build flags.
+
+Example:
+
+```dockerfile
+ARG APP_VERSION=1.0
+RUN echo "Building version $APP_VERSION"
+```
+
+Build command:
+
+```bash
+docker build --build-arg APP_VERSION=2.0 -t myapp .
+```
+
+#### 2. ENV (Environment Variables)
+
+- Available during image build and container runtime.
+- Values are stored in the image configuration.
+- Useful for defining default application settings.
+
+Example:
+
+```dockerfile
+ENV PORT=8000
+ENV APP_ENV=development
+```
+
+Override at runtime:
+
+```bash
+docker run -e PORT=9000 myapp
+```
+
+#### 3. Runtime Variables using -e
+
+- Pass environment variables when starting a container.
+- Does not require rebuilding the Docker image.
+- Useful for environment-specific configuration.
+
+Example:
+
+```bash
+docker run -d \
+  -e APP_ENV=production \
+  -e PORT=9000 \
+  myapp
+```
+
+#### 4. Runtime Variables using --env-file
+
+- Pass multiple environment variables through a file.
+- Useful for local development and managing multiple configurations.
+- Keep the `.env` file outside the Docker image.
+
+Example `.env`:
+
+```env
+APP_ENV=development
+PORT=8000
+DATABASE_URL=postgresql://localhost:5432/mydb
+```
+
+Run container:
+
+```bash
+docker run --env-file .env myapp
+```
+
+#### 5. Same Image, Different Environments
+
+The same Docker image can run in development, staging, and production with different environment variables.
+
+```bash
+# Development
+docker run --env-file .env.dev myapp
+
+# Staging
+docker run --env-file .env.staging myapp
+
+# Production
+docker run --env-file .env.prod myapp
+```
+
+**Key takeaway:**
+
+- `ARG` → Build-time configuration.
+- `ENV` → Default configuration stored in the image.
+- `-e` → Pass individual runtime variables.
+- `--env-file` → Pass multiple runtime variables.
+
+**Important for LLMOps / DevOps interviews:**
+
+The same Docker image should be promoted across development, staging, and production. Only the runtime configuration should change.
+
+This ensures consistency and avoids rebuilding different images for different environments.
+
+**Security note:** Never store passwords, API keys, database credentials, or LLM provider API keys in `ARG` or `ENV` inside the image. Use a secrets manager or secure runtime secret injection instead.
+
+
+### Docker Secrets Management (LLMOps & Production Best Practices)
+
+**Core Rule:** Never hardcode or bake sensitive credentials (like LLM API keys, database passwords, or private registry tokens) into a Docker image.
+
+#### 1. What to Avoid (Anti-Patterns)
+Never use the following instructions for sensitive data in a `Dockerfile`:
+* `ENV OPENAI_API_KEY=sk-...` (Persists in the final image metadata and environment).
+* `ARG TOKEN=abc123` (Visible in plain text via `docker history`).
+* `COPY .env /app/.env` (Bakes the secret file directly into the image filesystem).
+* `RUN echo $KEY > key.txt` (Leaves the secret exposed in the build cache).
+
+#### 2. Why This Matters (The Security Risk)
+* **Image Layers Are Readable:** Anyone with pull access to the image registry can inspect the image history (`docker history`) or extract its filesystem layers to read baked-in secrets.
+* **Deletion Does Not Erase History:** Even if you delete a secret file in a subsequent `RUN rm` step, the file still permanently exists in the previous immutable layer of the image.
+
+#### 3. Production Solutions (How to Handle Secrets Properly)
+* **At Runtime (Application Secrets):** Inject secrets dynamically when starting the container rather than storing them in the image.
+  * *Local Development:* Pass an environment file at runtime using `docker run --env-file .env <image>`.
+  * *Production / Orchestration:* Inject secrets from a secure secret manager or orchestrator—such as **Kubernetes Secrets** (mounted as environment variables or volumes in EKS), **AWS Secrets Manager**, or **CI/CD credential stores** (like Jenkins Credentials or GitHub Actions Secrets).
+* **At Build-Time (Private Package/Repo Access):** If a secret is strictly needed during the build step (e.g., authenticating to a private PyPI index), use **Docker BuildKit secret mounts**, which expose the secret temporarily without saving it to any image layer:
+  ```dockerfile
+  RUN --mount=type=secret,id=tok \
+      pip install --index-url https://\$(cat /run/secrets/tok)@https://private-repo.com my-package
+  ```
