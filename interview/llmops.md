@@ -1129,3 +1129,14 @@ docker run -d \
 * **The `localhost` Trap:** Inside a container, `localhost` (`127.0.0.1`) always refers to **that specific container's own loopback interface**—never your host laptop and never a sibling container. Always use the target container's name (e.g., `http://qdrant:6333`).
 * **Keep Internal Services Off the Host Network:** Because `app` and `qdrant` share `llmnet`, Qdrant does not need `-p 6333:6333` published to the host machine—reducing external network exposure while allowing `app` to reach port `6333` internally.
 * **User-Defined Bridge vs. Default `bridge`:** Always create a custom network (`docker network create llmnet`). Docker's legacy default `bridge` network does **not** support automatic container-name DNS resolution.
+
+### Publishing ports without over-exposing
+
+| Flag | Meaning | Exposure |
+| :--- | :--- | :--- |
+| `-p 8000:8000` | Host port 8000 to container port 8000 | All network interfaces |
+| `-p 127.0.0.1:8000:8000` | Same, bound to loopback | This machine only |
+| `-p 8080:8000` | Different host port, same container port | All network interfaces |
+| `(no -p)` | Reachable only by containers on the same network | Not published |
+
+Two sides, two bind addresses. The app inside the container must listen on `0.0.0.0` to be reachable. The published port on the host should be `127.0.0.1` unless you mean to share it.
