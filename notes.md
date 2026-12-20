@@ -4,7 +4,7 @@
 4. System Design
 5. LLMOps
 
-# **Switch preparation plan: December 7 → March 2027**
+# **Switch preparation plan: December 20 → March 2027**
 
 Your next switch should be approached as a **focused interview preparation sprint**, not as four separate subjects to master.
 
