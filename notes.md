@@ -160,7 +160,7 @@ RAGAS is worth adding to your preparation, but don't simply learn its metrics. U
 
 Don't wait until March to become ready. Treat January as the start of active interviews and continue improving while interviewing.
 
-## **December 7–31**
+## **December 20–31**
 
 Foundation
 
