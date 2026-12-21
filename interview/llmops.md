@@ -1743,3 +1743,1067 @@ Docker creates a separate image layer for each `RUN` instruction. Deleting a sec
 
 Already covered: HIGH and CRITICAL vulnerabilities with available fixes, configured using `--severity HIGH,CRITICAL --ignore-unfixed --exit-code 1`.
 
+---
+
+### 1. Why Docker Compose?
+
+Docker Compose is used to define and run multi-container applications using a single YAML configuration file.
+
+Without Compose, we manually create networks, volumes, and containers using multiple `docker run` commands.
+
+With Compose, the complete application stack is defined in `compose.yaml` and started with one command.
+
+#### Without Docker Compose
+
+```bash
+# Create network
+docker network create llmnet
+
+# Create volume
+docker volume create qdrant_data
+
+# Start Qdrant
+docker run -d --network llmnet \
+  --name qdrant \
+  -v qdrant_data:/qdrant/storage \
+  qdrant/qdrant:v1.12.4
+
+# Start application
+docker run -d --network llmnet \
+  --env-file .env \
+  -p 8000:8000 \
+  llmops-rag:0.1.0
+```
+
+#### With Docker Compose
+
+```bash
+# Copy environment template
+cp .env.example .env
+
+# Build and start all services
+docker compose up -d --build
+
+# Stop and remove containers and networks
+docker compose down
+```
+
+#### Benefits of Docker Compose
+
+- Defines the entire application stack in one file.
+- Automatically creates networks and named volumes.
+- Makes the environment repeatable across developers and CI/CD.
+- Keeps infrastructure configuration version-controlled in Git.
+- Reduces errors caused by manually running multiple Docker commands.
+
+**Interview takeaway:**
+
+Docker Compose simplifies multi-container applications by defining services, networks, volumes, and configurations in a single YAML file.
+
+---
+
+### 2. Our LLMOps Multi-Service Architecture
+
+Our local RAG application consists of four main services.
+
+| Service | Responsibility | Port |
+|---|---|---|
+| App | FastAPI RAG application | 8000 |
+| Qdrant | Vector database for embeddings | 6333 |
+| Langfuse | LLM observability and tracing UI | 3000 |
+| Langfuse DB | PostgreSQL database for Langfuse | Internal |
+
+#### Architecture
+
+```text
+                 Docker Compose Network
+                       llmops_default
+
+       ┌──────────────────────────────────┐
+       │                                  │
+       │  ┌──────────────┐                │
+       │  │  FastAPI App │                │
+       │  │  Port 8000   │                │
+       │  └──────┬───────┘                │
+       │         │                        │
+       │         ▼                        │
+       │  ┌──────────────┐                │
+       │  │   Qdrant     │                │
+       │  │   Port 6333  │                │
+       │  └──────────────┘                │
+       │                                  │
+       │  ┌──────────────┐                │
+       │  │  Langfuse    │                │
+       │  │  Port 3000   │                │
+       │  └──────┬───────┘                │
+       │         │                        │
+       │         ▼                        │
+       │  ┌──────────────┐                │
+       │  │ PostgreSQL   │                │
+       │  │  Internal    │                │
+       │  └──────────────┘                │
+       │                                  │
+       └──────────────────────────────────┘
+```
+
+- App communicates with Qdrant using the Docker service name.
+- Langfuse uses PostgreSQL for persistent application data.
+- Ports 8000, 6333, and 3000 can be published to the host.
+- The PostgreSQL database can remain internal to the Docker network.
+
+**Interview takeaway:**
+
+A typical LLMOps stack uses separate containers for the API, vector database, and observability platform. Docker Compose manages their communication and lifecycle.
+
+---
+
+### 3. YAML Basics
+
+YAML is a human-readable data serialization format commonly used for Docker Compose and Kubernetes configuration.
+
+It supports three basic data structures.
+
+#### Scalar
+
+A single value.
+
+```yaml
+name: amit
+city: pune
+```
+
+#### List
+
+A collection of values.
+
+```yaml
+fruits:
+  - apple
+  - banana
+  - guava
+```
+
+#### Map
+
+Key-value pairs.
+
+```yaml
+user:
+  name: amit
+  city: pune
+  phone: 1234567890
+```
+
+**Important:** YAML uses indentation to represent hierarchy. Use consistent spaces and avoid tabs.
+
+---
+
+### 4. Anatomy of a Docker Compose File
+
+A Compose file defines the services and resources required to run an application.
+
+| Top-Level Key | Purpose | Example |
+|---|---|---|
+| `name` | Defines the Compose project name. | `llmops` |
+| `services` | Defines containers to run. | `app`, `qdrant`, `langfuse` |
+| `volumes` | Defines persistent storage. | `qdrant_data` |
+| `networks` | Defines custom networks. | `llmops_network` |
+| `configs` | Provides non-sensitive configuration files. | Application configuration |
+| `secrets` | Provides sensitive data to services. | API keys and passwords |
+
+**Note:** Compose v2 does not require the old top-level `version` key.
+
+---
+
+### 5. Important Docker Compose Service Keys
+
+These are the commonly used keys inside a Compose service definition.
+
+| Key | Purpose | Example |
+|---|---|---|
+| `image` | Specifies the Docker image. | `qdrant/qdrant:v1.12.4` |
+| `build` | Builds an image from a Dockerfile. | `build: .` |
+| `ports` | Publishes container ports to the host. | `"8000:8000"` |
+| `environment` | Sets environment variables. | `QDRANT_URL: http://qdrant:6333` |
+| `env_file` | Loads variables from an environment file. | `env_file: .env` |
+| `volumes` | Mounts persistent storage. | `qdrant_data:/qdrant/storage` |
+| `depends_on` | Defines service dependencies and startup conditions. | `condition: service_healthy` |
+| `healthcheck` | Checks whether a service is healthy. | HTTP health endpoint |
+| `restart` | Defines container restart behavior. | `unless-stopped` |
+
+---
+
+### 6. Docker Compose YAML Example
+
+A basic Compose configuration for a FastAPI application and Qdrant.
+
+```yaml
+name: llmops
+
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+
+    env_file:
+      - .env
+
+    environment:
+      QDRANT_URL: http://qdrant:6333
+
+    depends_on:
+      qdrant:
+        condition: service_healthy
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.4
+
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+volumes:
+  qdrant_data:
+```
+
+#### Important points
+
+- `build: .` builds the application using the Dockerfile in the current directory.
+- `env_file` loads application environment variables.
+- `environment` sets or overrides individual variables.
+- `QDRANT_URL` uses the service name `qdrant`, not `localhost`.
+- `depends_on` with `service_healthy` makes the application wait for Qdrant's health check.
+- `qdrant_data` persists vector database data.
+
+---
+
+### 7. Docker Compose Commands
+
+| Command | Purpose |
+|---|---|
+| `docker compose up -d --build` | Build images and start all services in the background. |
+| `docker compose ps` | List services with their current state and health. |
+| `docker compose logs -f app` | Follow application logs. |
+| `docker compose logs -f` | Follow logs from all services. |
+| `docker compose exec app sh` | Open a shell inside a running application container. |
+| `docker compose restart app` | Restart a specific service. |
+| `docker compose config` | Display the final merged Compose configuration. |
+| `docker compose down` | Stop and remove containers and networks. |
+| `docker compose down -v` | Also delete named volumes and their data. |
+
+#### Important difference: down vs down -v
+
+| Command | Containers | Networks | Volumes |
+|---|---|---|---|
+| `docker compose down` | Removed | Removed | Kept |
+| `docker compose down -v` | Removed | Removed | Deleted |
+| `docker compose stop` | Stopped | Kept | Kept |
+
+**Interview takeaway:**
+
+`docker compose down` preserves named volume data, whereas `docker compose down -v` deletes it. Always verify persistent data before using `-v`.
+
+---
+
+### 8. Docker Compose Networking: Services Find Each Other
+
+Docker Compose automatically creates a default network for the project.
+
+Each service gets a DNS name based on its service name.
+
+For example:
+
+```text
+Application → Qdrant
+http://qdrant:6333
+```
+
+#### How service communication works
+
+- Compose creates a default network for the project.
+- Each service name becomes a DNS hostname.
+- Containers on the same network can communicate using service names.
+- Container ports are accessible internally without publishing them to the host.
+- Use the container port for internal communication, not the published host port.
+
+#### Important URLs
+
+| From | Destination | Address |
+|---|---|---|
+| App container | Qdrant | `http://qdrant:6333` |
+| Host browser | Langfuse | `http://localhost:3000` |
+| Host browser | FastAPI | `http://localhost:8000` |
+| App container | Its own API | `http://localhost:8000` |
+
+#### ports vs expose
+
+- `ports` publishes a container port to the host machine.
+- `expose` documents a port for other containers.
+- Containers on the same network can communicate without publishing ports.
+
+**Interview takeaway:**
+
+Inside Docker Compose, containers communicate using service names and container ports. Never use `localhost` to reach another container.
+
+---
+
+### 9. depends_on: Start Order Done Right
+
+`depends_on` controls the startup order of dependent services.
+
+However, starting a container does not mean the application inside it is ready.
+
+#### Short Form: Not Enough
+
+```yaml
+services:
+  app:
+    depends_on:
+      - qdrant
+```
+
+This only waits for the Qdrant container to start.
+
+It does not wait for Qdrant to become ready to accept requests.
+
+#### Long Form: Wait for Health
+
+```yaml
+services:
+  app:
+    depends_on:
+      qdrant:
+        condition: service_healthy
+```
+
+Now the application waits until Qdrant passes its health check.
+
+#### depends_on Conditions
+
+| Condition | Meaning |
+|---|---|
+| `service_started` | Waits until the dependency container has started. |
+| `service_healthy` | Waits until the dependency health check passes. |
+| `service_completed_successfully` | Waits until a one-time job exits successfully with code 0. |
+
+**Interview takeaway:**
+
+Short-form `depends_on` only handles startup order. Use `service_healthy` when the application must wait for a dependency to become ready.
+
+---
+
+### 10. Health Checks for Each Service
+
+Health checks verify whether an application or service is actually working.
+
+Different services may require different health-check commands.
+
+| Service | Health Check | Reason |
+|---|---|---|
+| App | Python `urllib` calling `/health` | Slim Python image may not contain curl. |
+| Qdrant | Bash `/dev/tcp` checking `/readyz` | Uses available shell functionality when curl is absent. |
+| Langfuse DB | `pg_isready -U langfuse` | PostgreSQL image includes this utility. |
+
+#### Example: PostgreSQL Health Check
+
+```yaml
+services:
+  langfuse-db:
+    image: postgres
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langfuse"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+```
+
+#### Important Health Check Parameters
+
+| Parameter | Purpose |
+|---|---|
+| `test` | Command used to check service health. |
+| `interval` | How frequently the check runs. |
+| `timeout` | Maximum time allowed for a health check. |
+| `retries` | Consecutive failures before marking unhealthy. |
+| `start_period` | Grace period for application startup. |
+
+**Interview takeaway:**
+
+A container can be running but its application may not be ready. Health checks verify actual service readiness and can be used with `depends_on`.
+
+---
+
+### 11. Docker Restart Policies
+
+Restart policies define how Docker handles containers that exit unexpectedly.
+
+| Policy | Behavior | Use Case |
+|---|---|---|
+| `no` | Never automatically restart. This is the default. | One-time jobs |
+| `on-failure` | Restart only when the container exits with a non-zero code. | Batch tasks |
+| `unless-stopped` | Restart unless manually stopped. | Long-running services |
+| `always` | Always restart, including after a manual stop when the Docker daemon restarts. | Special cases |
+
+#### Example
+
+```yaml
+services:
+  app:
+    build: .
+    restart: unless-stopped
+```
+
+#### Two Layers of Resilience
+
+1. Health-gated startup ensures dependencies are ready during the initial startup.
+2. Restart policies and application-level client retries help handle crashes and temporary outages later.
+
+**Important:** Docker restart policies do not automatically restart a container merely because its health status becomes `unhealthy`.
+
+---
+
+### 12. Configuration: .env, env_file and environment
+
+Docker Compose supports multiple mechanisms for configuration.
+
+| Mechanism | Purpose | Example |
+|---|---|---|
+| `.env` | Supplies values for variable substitution in the Compose file. | `${LITELLM_MASTER_KEY}` |
+| `env_file` | Loads variables into the container environment. | `env_file: .env` |
+| `environment` | Sets or overrides individual container variables. | `QDRANT_URL: http://qdrant:6333` |
+| `${VAR:-default}` | Provides a fallback when a variable is unset or empty. | `${HF_TOKEN:-}` |
+
+#### Example
+
+```yaml
+services:
+  app:
+    env_file:
+      - .env
+
+    environment:
+      QDRANT_URL: http://qdrant:6333
+      APP_ENV: production
+```
+
+#### Important Precedence Rule
+
+`environment` takes precedence over `env_file` when both define the same variable.
+
+- Use `env_file` for shared environment defaults.
+- Use `environment` for service-specific overrides.
+- Use `.env` for Compose variable substitution.
+
+**Interview takeaway:**
+
+`.env` and `env_file` are not the same. `.env` supplies values to Compose interpolation, while `env_file` injects variables into the container.
+
+---
+
+### 13. Keep Secrets Out of Git and Docker Images
+
+Secrets such as API keys, database passwords, and access tokens must not be committed to Git or accidentally included in Docker images.
+
+#### Best Practices
+
+- Commit `.env.example`, never the actual `.env` file.
+- Add `.env` to `.gitignore` and `.dockerignore`.
+- Never hard-code production passwords in shared Compose configurations.
+- Rotate any secret that was accidentally committed.
+- Use a secret manager or secure secret injection mechanism for production.
+
+#### .gitignore
+
+```gitignore
+.env
+.env.*
+!.env.example
+secrets/
+```
+
+#### .dockerignore
+
+```dockerignore
+.env
+.env.*
+secrets/
+.git
+```
+
+#### Docker Compose Secrets
+
+Compose supports mounting secrets as files inside containers.
+
+```yaml
+services:
+  app:
+    image: llmops-rag:0.1.0
+    secrets:
+      - api_key
+
+secrets:
+  api_key:
+    file: ./secrets/api_key.txt
+```
+
+Inside the container, the secret is mounted at:
+
+```text
+/run/secrets/api_key
+```
+
+The application reads the secret from the file instead of using an environment variable.
+
+**Interview takeaway:**
+
+Keep secrets out of source control and container images. Use Compose secrets for file-based injection in local Compose environments and a suitable secrets manager in production.
+
+---
+
+### 14. Persistence in Docker Compose
+
+Containers are temporary, but application data often needs to survive container removal.
+
+Docker named volumes provide persistent storage.
+
+#### Example: Qdrant Named Volume
+
+```yaml
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.12.4
+
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+volumes:
+  qdrant_data:
+```
+
+Here:
+
+- `qdrant_data` is the named volume.
+- `/qdrant/storage` is the storage path inside the container.
+- Qdrant data survives container recreation and `docker compose down`.
+
+#### Volume Behavior
+
+| Command | Container | Volume Data |
+|---|---|---|
+| `docker compose stop` | Stopped | Preserved |
+| `docker compose down` | Removed | Preserved |
+| `docker compose down -v` | Removed | Deleted |
+
+#### Backup a Named Volume
+
+```bash
+docker run --rm \
+  -v qdrant_data:/data \
+  -v "$(pwd)":/backup \
+  alpine \
+  tar czf /backup/qdrant.tgz /data
+```
+
+This creates a compressed backup of the named volume.
+
+**Interview takeaway:**
+
+Use named volumes for persistent data such as vector database collections and PostgreSQL storage. Removing a container should not mean losing application data.
+
+---
+
+### 15. Multiple Compose Files: Base + Overlays
+
+Compose supports multiple YAML files to extend or override the base configuration.
+
+This helps manage different environments and optional services.
+
+#### Example Structure
+
+```text
+docker-compose.yml
+docker-compose.gateway.yml
+docker-compose.gpu.yml
+docker-compose.monitoring.yml
+```
+
+#### Run Base Configuration
+
+```bash
+docker compose up -d
+```
+
+#### Run Base + Gateway Overlay
+
+```bash
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.gateway.yml \
+  up -d
+```
+
+#### Example Use Cases
+
+| File | Purpose |
+|---|---|
+| Base | App, Qdrant and Langfuse |
+| Gateway overlay | LiteLLM and its database |
+| GPU overlay | vLLM model server |
+| Monitoring overlay | Prometheus and Grafana |
+
+#### Compose Merge Rules
+
+- Later files override single values and add new configuration keys.
+- Lists such as ports and volumes may be combined.
+- Always inspect the final merged configuration.
+- Profiles can be used for optional services.
+
+#### Inspect Merged Configuration
+
+```bash
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.gateway.yml \
+  config
+```
+
+#### Alternative: Compose Profiles
+
+```bash
+docker compose --profile gpu up -d
+```
+
+**Interview takeaway:**
+
+Compose overlays allow teams to maintain a clean base configuration and add optional services such as gateways, GPU model servers, and monitoring without duplicating the entire stack.
+
+---
+
+### 16. Resource Limits: Protect the Host
+
+Resource limits prevent one container from consuming excessive host resources.
+
+They are especially important when running multiple LLMOps services on the same machine.
+
+#### Example: CPU and Memory Limits
+
+```yaml
+services:
+  app:
+    build: .
+
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+        reservations:
+          memory: 256M
+```
+
+#### Limits vs Reservations
+
+| Configuration | Meaning |
+|---|---|
+| `limits.memory` | Maximum memory available to the container. |
+| `limits.cpus` | Maximum CPU capacity available to the container. |
+| `reservations.memory` | Minimum memory reservation, not a maximum cap. |
+
+#### What Happens When Limits Are Exceeded?
+
+| Resource | Behavior |
+|---|---|
+| Memory | Container may be killed by the OOM killer, commonly exiting with code 137. |
+| CPU | Container is throttled and runs slower. |
+| Reservation | Provides a resource reservation, not a hard upper limit. |
+
+#### Monitor Resource Usage
+
+```bash
+# Live resource usage
+docker stats
+
+# Check whether the container was OOM-killed
+docker inspect rag \
+  --format '{{.State.OOMKilled}}'
+```
+
+#### Best Practices
+
+- Measure actual resource usage before setting limits.
+- Avoid guessing memory requirements.
+- Monitor CPU and memory under realistic workloads.
+- Apply appropriate limits to application and model-serving containers.
+
+**Interview takeaway:**
+
+CPU and memory limits protect the host from resource starvation. Memory exhaustion can cause OOM kills, while CPU limits cause throttling.
+
+Kubernetes supports similar resource limits and requests.
+
+---
+
+### 17. GPU Containers
+
+GPU containers allow applications such as vLLM to access NVIDIA GPUs for model inference.
+
+#### Required Components
+
+| Component | Responsibility |
+|---|---|
+| NVIDIA GPU | Physical GPU installed on the host. |
+| NVIDIA Driver | Enables communication with the GPU. |
+| NVIDIA Container Toolkit | Allows Docker containers to access NVIDIA GPUs. |
+| `nvidia-smi` | Verifies GPU availability and utilization. |
+
+#### Test GPU Access
+
+```bash
+docker run --rm --gpus all \
+  nvidia/cuda:12.4.1-base-ubuntu22.04 \
+  nvidia-smi
+```
+
+If the GPU is configured correctly, `nvidia-smi` displays GPU information from inside the container.
+
+#### Docker Compose GPU Configuration
+
+```yaml
+services:
+  vllm:
+    image: vllm/vllm-openai:latest
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+```
+
+#### Important Notes
+
+- The NVIDIA driver must be installed on the host.
+- NVIDIA Container Toolkit must be configured.
+- Docker must be able to expose the GPU to the container.
+- GPU access must be verified from inside the container.
+- Docker Desktop on macOS cannot pass an Apple GPU through to Linux containers as an NVIDIA GPU.
+
+If no compatible GPU is available, use cloud GPU environments such as Google Colab or Kaggle.
+
+**Interview takeaway:**
+
+GPU containers require host GPU drivers and the NVIDIA Container Toolkit. Docker provides GPU access, while the application framework uses the exposed GPU for inference.
+
+---
+
+### 18. Langfuse in an LLMOps Stack
+
+Langfuse is an observability platform used to monitor and trace LLM application requests.
+
+#### What Langfuse Provides
+
+- Traces for individual requests.
+- Visibility into retrieval, prompts, and generated answers.
+- Latency tracking for LLM calls.
+- Token usage tracking.
+- Prompt version tracking.
+- Foundation for monitoring LLM quality and performance.
+
+#### Basic Setup
+
+1. Open Langfuse at `http://localhost:3000`.
+2. Create an account and project.
+3. Generate public and secret API keys.
+4. Add the keys to the application's `.env` file.
+5. Restart the application.
+
+#### Why It Matters in LLMOps
+
+A RAG application involves multiple operations, including retrieval, prompt construction, and LLM generation.
+
+Tracing helps identify which operation is slow, expensive, or producing unexpected results.
+
+**Interview takeaway:**
+
+Langfuse provides observability for LLM applications through traces, latency, token usage, and prompt version tracking.
+
+---
+
+### 19. Verify the Complete Stack End to End
+
+After configuring Docker Compose, verify that all services are running and the application works correctly.
+
+#### Step 1: Start the Stack
+
+```bash
+docker compose up -d --build
+```
+
+#### Step 2: Check Service Status
+
+```bash
+docker compose ps
+```
+
+Expected: all required services should be running and healthy.
+
+#### Step 3: Check Application Health
+
+```bash
+curl localhost:8000/health
+```
+
+#### Step 4: Check Application Readiness
+
+```bash
+curl localhost:8000/ready
+```
+
+The readiness endpoint should return a successful result once Qdrant is available.
+
+#### Step 5: Ingest Documents
+
+```bash
+curl -X POST localhost:8000/ingest
+```
+
+#### Step 6: Test RAG Chat
+
+```bash
+curl -X POST localhost:8000/chat \
+  -H 'content-type: application/json' \
+  -d '{"question":"What is a Docker image?"}'
+```
+
+Expected: an answer with relevant sources.
+
+#### Step 7: Run Smoke Tests
+
+```bash
+bash scripts/smoke_test.sh
+```
+
+#### Expected Results
+
+- All services are healthy.
+- `/health` responds successfully.
+- `/ready` becomes true when Qdrant is ready.
+- Document ingestion works.
+- Chat returns an answer with sources.
+- Prompt injection test returns HTTP 400.
+- Langfuse displays a trace when API keys are configured.
+
+#### Offline Mode
+
+If an API key is not available, configure:
+
+```env
+USE_FAKE_MODELS=true
+```
+
+This allows the lab to run using a deterministic stand-in model without requiring a paid LLM API key.
+
+**Interview takeaway:**
+
+Always verify the entire application flow, not just whether Docker containers are running. Test health, readiness, ingestion, retrieval, generation, and observability.
+
+---
+
+### 20. Docker Compose Troubleshooting
+
+Common issues, their likely causes, and commands to investigate them.
+
+| Symptom | Likely Cause | How to Check |
+|---|---|---|
+| Port already in use | Another process or old container occupies the port. | `docker ps`, `lsof -i :8000` |
+| App cannot reach Qdrant | Using `localhost` instead of the service name. | `docker compose config` |
+| Service stays unhealthy | Incorrect health-check command or insufficient startup time. | `docker inspect` |
+| Container exits with 137 | Memory limit exceeded or OOM kill. | `docker stats` |
+| Environment variable is blank | Missing `.env` entry or incorrect `${NAME}` reference. | `docker compose config` |
+| Langfuse shows no traces | Missing API keys or application was not restarted. | `docker compose logs app` |
+
+#### Useful Commands
+
+```bash
+# Check services
+docker compose ps
+
+# Check application logs
+docker compose logs app
+
+# Check all service logs
+docker compose logs
+
+# Inspect final configuration
+docker compose config
+
+# Open shell inside application
+docker compose exec app sh
+
+# Check resource usage
+docker stats
+```
+
+#### Recommended Troubleshooting Order
+
+1. Check service status using `docker compose ps`.
+2. Check application and dependency logs.
+3. Inspect the merged configuration using `docker compose config`.
+4. Enter the container using `docker compose exec`.
+5. Check networking, ports, environment variables, and permissions.
+
+**Interview takeaway:**
+
+Start with service status and logs, then inspect the Compose configuration, and finally enter the container to debug the issue.
+
+---
+
+### 21. Lab: Build the Complete Local LLMOps Stack
+
+The goal is to run the FastAPI application, Qdrant, and Langfuse using a single Docker Compose configuration.
+
+#### Implementation Steps
+
+**Step 1: Start**
+
+Create `compose.yaml` with the application and Qdrant using the Docker image from the previous Docker module.
+
+**Step 2: Add Langfuse**
+
+Add Langfuse and its PostgreSQL database with persistent storage.
+
+**Step 3: Configure Health Checks**
+
+Add health checks for the services and use `depends_on` with `service_healthy`.
+
+**Step 4: Set Resource Limits**
+
+Configure CPU and memory limits for the application.
+
+**Step 5: Configure Environment Variables**
+
+Move configuration into `.env` and commit only `.env.example`.
+
+**Step 6: Verify**
+
+Run smoke tests, index documents, test RAG chat, and open Langfuse.
+
+#### Stretch Goals
+
+- Add a Compose profile for an optional service.
+- Add a one-shot job that indexes documents during startup.
+
+---
+
+### 22. Checkpoint 1: What to Submit
+
+The completed repository should contain:
+
+| Deliverable | Requirement |
+|---|---|
+| Dockerfile | Production-quality Dockerfile and `.dockerignore`. |
+| Compose file | Starts the app, Qdrant, and Langfuse. |
+| `.env.example` | Contains configuration placeholders without real secrets. |
+| README | Exact setup and execution commands. |
+| Screenshots | Healthy Compose services and Langfuse trace. |
+| Image evidence | Before/after image size and Trivy scan summary. |
+
+#### What a Reviewer Looks For
+
+| Area | Expected Evidence |
+|---|---|
+| It runs | Fresh clone, copy `.env.example`, one command, healthy stack. |
+| Image quality | Multi-stage build, non-root user, health check, Trivy summary. |
+| Reliability | Health-gated dependencies, restart policy, resource limits. |
+| Configuration | Environment variables managed properly and no leaked secrets. |
+| Clarity | README explains setup, ports, and verification steps. |
+
+**Interview takeaway:**
+
+A good LLMOps project should be reproducible from a fresh Git clone using one documented command, with secure configuration, persistent storage, health checks, and resource limits.
+
+---
+
+### 23. Quick Interview Questions and Answers
+
+**Q1. Why is short-form `depends_on` not enough for Qdrant?**
+
+Short-form `depends_on` only waits for the Qdrant container to start. It does not guarantee that the Qdrant application is ready to accept requests. Use `condition: service_healthy` with a health check.
+
+**Q2. What address does the app use to reach Qdrant inside Compose?**
+
+The application uses the Qdrant service name and container port:
+
+```text
+http://qdrant:6333
+```
+
+**Q3. What happens when a container exceeds its memory limit?**
+
+The container may be killed by the OOM killer, commonly resulting in exit code 137.
+
+**Q4. What is the difference between `docker compose down` and `docker compose down -v`?**
+
+- `docker compose down` removes containers and networks but preserves named volumes.
+- `docker compose down -v` also deletes named volumes and their stored data.
+
+**Q5. A key is set in both `env_file` and `environment`. Which wins?**
+
+The value specified under `environment` takes precedence over the same variable loaded through `env_file`.
+
+---
+
+### 24. Module 2: Docker Concepts in One View
+
+| Day | Module | Important Concepts |
+|---|---|---|
+| Day 2 | Docker I | Images, layers, containers, Dockerfile, running and debugging. |
+| Day 3 | Docker II | Multi-stage builds, volumes, secrets, hardening, Trivy, registry. |
+| Day 4 | Docker III | Compose, multi-service networking, health checks, resource limits, GPU. |
+
+**Overall outcome:**
+
+Build a complete local LLMOps stack that starts with one command and uses small, scanned, production-quality Docker images.
+
+---
+
+### 25. Key Takeaways
+
+1. **One file describes the stack:** Docker Compose makes multi-container applications repeatable and easy to manage.
+
+2. **Gate startup on health:** Use health checks with `depends_on: condition: service_healthy` to wait for dependencies.
+
+3. **Use service names:** Containers communicate through service names on the Compose network, not `localhost`.
+
+4. **Use overlays:** Maintain a clean base Compose file and add optional services using additional configuration files.
+
+5. **Set resource limits:** CPU and memory limits protect the host from resource starvation.
+
+6. **Monitor actual usage:** Use `docker stats` to understand real resource consumption.
+
+7. **Persist important data:** Use named volumes for databases and vector stores.
+
+8. **Secure configuration:** Keep real secrets out of Git and Docker images.
+
+9. **Verify the complete stack:** Test application health, readiness, ingestion, chat, and tracing.
+
+---
+
+### 26. Coming Up: Day 5 – LiteLLM Gateway
+
+The next module introduces the LLM Gateway.
+
+Important topics:
+
+- Why LLM applications need a gateway.
+- One OpenAI-compatible API for multiple providers and local models.
+- Model routing, retries, and fallback.
+- Budgets, caching, and cost tracking.
+- Adding LiteLLM and its database as a Docker Compose overlay.
+
+**Next lab:** Build an LLM gateway with fallback, caching, and cost tracking.
