@@ -76,17 +76,35 @@ Before drawing anything, always ask clarifying questions. This shows you don't j
 
 ## Non-functional Requirements
 
-> **NFR = Non-Functional Requirements.** These answer *how the system behaves*, not *what it does*. FR = "users should be able to post a tweet" (the feature). NFR = "the feed must load in under 200ms" (the quality). Same system, completely different axis.
+Non-Functional Requirements (NFRs) define how well the system performs (speed, scale, reliability), whereas Functional Requirements (FRs) define what it does (shorten a URL, redirect a user).
 
-- **Availability over Consistency (AP)**: a stale redirect is better than no redirect; eventual consistency is acceptable
-- **Redirect latency < 50ms**: redirect is the hot path at 10K RPS; every millisecond matters
-- **Read-heavy scale (833:1)**: optimize the redirect path, not the write path
-- **High durability**: losing a URL mapping means a permanently broken link — never acceptable
-- **Hotspot handling**: viral links must not degrade performance for all other URLs
+### Core NFRs for a URL Shortener
 
-> **How to say this in the interview:** After agreeing on FRs, transition with: *"Now let me think about the non-functional requirements — the qualities the system needs to have, not just the features."* Then state each of the points listed above with its specific number or reason attached. Always quantify — "the system should be fast" signals nothing; the specific path and millisecond target is what shows you understand the system. Close with: *"Any specific constraints I should factor into my design?"*
+* **High Availability over Strong Consistency (AP):** Reads must stay up even during network partitions. Slight replication lag (eventual consistency) on newly created links is acceptable, provided writes propagate within a few hundred milliseconds.
+* **Low Redirect Latency (< 50ms p99):** Redirecting is the hot path. Because the user waits for the hop before the target page even starts loading, cache hits must resolve in single-digit milliseconds.
+* **Read-Heavy Traffic (~100:1 Read-to-Write Ratio):** Redirects vastly outnumber link creations. The architecture must prioritize read throughput (caching, read replicas) while keeping writes collision-free.
+* **High Durability:** Once a short link is created, the mapping must never be lost. Losing data breaks published links permanently.
+* **Hotspot Resilience:** A viral link generating sudden traffic spikes must be absorbed by the cache layer without overwhelming the database or slowing down other links.
+
+### How to Say It in an Interview
+
+> "Now that we've aligned on the core features, I'll define the non-functional requirements—how the system needs to behave at scale:
 >
-> **Mental checklist for any system — pick your top 3:** Run through these mentally every time: *Is stale data acceptable, or must it always be correct?* (CAP — AP or CP?), *Which specific path must be fastest, and what is the millisecond target?* (Latency), *What is the read-to-write ratio and peak QPS?* (Scale). Add Durability, Security, or Compliance only when they are the defining constraint for that particular system — do not list all eight just to look thorough.
+> 1. **First, high availability is critical**—if the redirect service goes down, every shared link breaks. We can favor availability over strict immediate consistency, as long as new links replicate quickly.
+> 2. **Second, redirect latency is our hot path.** I'll target under 100ms so the redirect feels invisible to the user.
+> 3. **Third, this is heavily read-dominant**—around a 100:1 read-to-write ratio—so we'll optimize heavily for read caching and durability so no link mapping is ever lost.
+
+> Targeting <50ms at p99 means 99 out of 100 requests finish in 50ms—meaning zero disk reads on the hot path.
+
+> A single round-trip from Mumbai to a server in Virginia takes ~200ms just over fiber optics.
+
+> Are there specific QPS numbers or custom alias constraints you'd like me to design around?"
+
+### The 3-Question Mental Checklist (For Any System)
+
+1. **Consistency vs. Availability:** Can the user tolerate slightly delayed updates, or must every read reflect the latest write immediately?
+2. **The Hot Path:** Which single API endpoint gets hit the most, and what is its latency budget?
+3. **Traffic Shape:** Is the workload read-heavy, write-heavy, or bursty (hotspots)? *(Only add Durability, Security, or Compliance if the domain specifically demands it—like payments or healthcare).*
 
 ---
 
@@ -458,20 +476,38 @@ CREATE TABLE clicks (
 `clicks` is written on every redirect — that's 10K writes/sec. If this was in the `urls` table, every redirect would be updating the same row (the URL's click count), causing row-level locking contention. Separate table = no contention on the `urls` table which is only read during redirects.
 
 > Here is a deeper look at the exact technical disasters you avoid by keeping the analytics table separate.
+
 > **1. Eliminating Row-Level Locking Contention:** In databases like PostgreSQL or MySQL, updating a row requires an exclusive lock on that specific row.
 > The Single-Table Nightmare: If a specific link goes viral and gets 5,000 clicks in a single second, 5,000 database transactions will fight to lock and update that exact same row to increment the counter.
+
 > The Result: A massive bottleneck. Traffic backs up, database CPU spikes to 100%, and the entire application crashes or slows to a crawl.
+
 > The Separate Table Fix: Instead of updating a row, the analytics system simply inserts a brand new row for every click. Database engines are incredibly fast at append-only inserts because they do not require locking existing data.
+
 > **2. Protecting the High-Speed Read Cache:** The urls table is read-heavy. To handle tens of thousands of redirects per second, your database relies heavily on caching the urls table in RAM (Buffer Pool).
+
 > Every time a row is modified (like updating a click counter), the database marks that page in memory as "dirty" and must eventually write it to disk.
-> Constantly updating the rows constantly invalidates the cache.
+
+> Constantly updating the rows, constantly invalidates the cache.
+
 > Keeping the urls table static (read-only during redirects) allows it to stay completely cached in RAM, serving lookups in microseconds.
+
 > **3. Granular Data Collection (The "Why"):** If you only have a click_count integer column in your urls table, you lose all valuable context.
+
 > A separate analytics table lets you log rich data for every single click:
-> Timestamp: When exactly did they click it?Referrer: Did the traffic come from X (Twitter), a text message, or an email?
-> User Agent / Device: Are they on a mobile phone or a desktop?Location: What country or city did the click originate from?
+
+> Timestamp: When exactly did they click it?
+
+>Referrer: Did the traffic come from X (Twitter), a text message, or an email?
+
+> User Agent / Device: Are they on a mobile phone or a desktop?
+
+>Location: What country or city did the click originate from?
+
 > **4. Database Optimization for Different Layouts:**
+
 > **The urls Table:** Needs to be optimized for OLTP (Online Transaction Processing). It needs fast, indexed point-lookups (finding 1 specific row by its short code).
+
 > **The Analytics Table:** Eventually needs to be optimized for OLAP (Online Analytical Processing). You will want to run queries like "Show me all clicks for Link X over the last 30 days grouped by country." Keeping them separate allows you to even move analytics to a specialized timeseries database (like TimescaleDB or ClickHouse) later if traffic grows.
 
 **What is a B-tree index and why does it matter?**
@@ -493,13 +529,16 @@ Without index (full table scan):
 The index is not optional — it is the entire reason the system works at scale.
 ---
 Interviewers at this level expect you to move past textbook definitions and demonstrate production-level awareness. They want to see that you understand structural nuances, hardware limitations, and exact failure modes.
+
 Here is exactly what you need to add to your vocabulary to ace a System Design round.
 ------------------------------
 ## 1. The Critical Distinction: B-Tree vs. B+Tree
 You must explicitly mention that modern relational databases (like MySQL's InnoDB or PostgreSQL) use B+Trees, not standard B-Trees. Interviewers love to test this nuance.
 
 * The Difference: In a standard B-Tree, data rows are stored in internal branch nodes. In a B+Tree, internal nodes only store routing keys and pointers; all actual data payload sits exclusively in the leaf nodes.
+
 * Why it matters for System Design: Because internal nodes don't waste space on data payloads, they have a massive Fan-Out factor (often 500 to 1000+ children per node). This keeps the tree incredibly flat. A 1-billion-row B+Tree is typically only 3 to 4 levels deep, meaning a lookup takes exactly 3 or 4 page reads, not 30 comparisons.
+
 * Range Queries: Leaf nodes in a B+Tree are linked horizontally via a doubly linked list. If the interviewer asks to fetch a range (e.g., analytics for a specific date range), a B+Tree finds the starting point and walks horizontally, whereas a regular B-Tree forces you to traverse up and down the tree repeatedly.
 
 ------------------------------
@@ -507,7 +546,9 @@ You must explicitly mention that modern relational databases (like MySQL's InnoD
 An index is only fast if it lives in memory. You must mention the InnoDB Buffer Pool.
 
 * If your index fits entirely in RAM, lookups take nanoseconds.
+
 * If your index grows larger than the allocated Buffer Pool, the database experiences Cache Churn. It must constantly drop index pages from RAM and read them from the SSD, causing response times to spike from microseconds to milliseconds.
+
 * The Math to drop in an interview: "For 1 billion short codes, assuming an 8-byte code and an 8-byte pointer, the raw index file is roughly 16GB. Adding overhead, we need to ensure our database instance has at least 32GB of RAM allocated to the Buffer Pool so this index never hits disk during a redirect."
 
 ------------------------------
@@ -515,6 +556,7 @@ An index is only fast if it lives in memory. You must mention the InnoDB Buffer 
 A senior-leaning interviewer will ask: "What are the downsides of this index as our write traffic grows?" You need to be ready with these two terms:
 
 * Page Splits: B+Tree nodes correspond to physical pages on disk (usually 16KB). Because short codes are generated randomly, inserts happen randomly throughout the tree. When a 16KB page fills up, MySQL has to halt, split the page in half, and rebalance the tree. This causes heavy disk I/O spikes and erratic write latencies at 10K writes/sec.
+
 * Index Fragmentation: Frequent page splits leave pages partially empty (e.g., only 50% full). This wastes RAM and disk space, eventually requiring an OPTIMIZE TABLE operation to defragment the B+Tree.
 
 ------------------------------
