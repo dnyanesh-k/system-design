@@ -141,5 +141,27 @@ def contains_duplicate(numbers):
     return len(set(numbers)) < len(numbers)
 
 numbers = [1, 2, 3, 4, 5]
-print(contains_duplicate(numbers))
+# print(contains_duplicate(numbers))
 
+# TC = O(m + n)
+# SC = O(1) at most 26 different chars only
+def is_anagram1(s, t):
+    if len(s) != len(t):
+        return False
+    
+    count_s = {}
+    count_t = {}
+    for i in range(len(s)):
+        count_s[s[i]] = 1 + count_s.get(s[i], 0)
+        count_t[t[i]] = 1 + count_t.get(t[i], 0)
+    return count_s == count_t
+
+def is_anagram(s, t):
+    if len(s) != len(t):
+        return False
+
+    return sorted(s) == sorted(t)
+
+s = "racecar"
+t = "carrace"
+print(is_anagram(s, t))  
