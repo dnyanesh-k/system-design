@@ -1,8 +1,9 @@
 # MLOps & Production RAG Notes
 
 ## Table of Contents
-1. [1. LLMOps Foundations & Environment Setup](#1-llmops-foundation-and-env-setup)
-2. [2. Docker 1](#2-docker-1)
+1. [LLMOps Foundations & Environment Setup](#1-llmops-foundation-and-env-setup)
+2. [Docker 1](#2-docker-1)
+3. [LiteLLM Fateway](#3-litellm-gateway)
 
 ---
 
@@ -2793,17 +2794,1256 @@ Build a complete local LLMOps stack that starts with one command and uses small,
 9. **Verify the complete stack:** Test application health, readiness, ingestion, chat, and tracing.
 
 ---
+## 3. LiteLLM Gateway
 
-### 26. Coming Up: Day 5 – LiteLLM Gateway
+---
+### 1. What is a LiteLLM Gateway?
 
-The next module introduces the LLM Gateway.
+A **model gateway** is a central service through which applications send
+requests to language models. Instead of every application integrating
+separately with OpenAI, Anthropic, a self-hosted vLLM server, or another
+provider, applications call one gateway endpoint.
 
-Important topics:
+The gateway translates the common request format into the
+provider-specific call, sends the request to the selected deployment,
+and returns a compatible response to the application.
 
-- Why LLM applications need a gateway.
-- One OpenAI-compatible API for multiple providers and local models.
-- Model routing, retries, and fallback.
-- Budgets, caching, and cost tracking.
-- Adding LiteLLM and its database as a Docker Compose overlay.
+LiteLLM provides an OpenAI-compatible API for multiple hosted providers
+and local model servers. In addition to model access, the gateway can
+centralize routing, retries, fallbacks, virtual keys, budgets, rate
+limits, cost tracking, and caching.
 
-**Next lab:** Build an LLM gateway with fallback, caching, and cost tracking.
+#### 1.1 Why use a gateway?
+
+Calling model providers directly creates operational problems:
+
+| Problem | Explanation |
+|---|---|
+| Keys everywhere | Every service may hold a real provider API key. If a service or secret is exposed, the provider account can incur unauthorized spend. |
+| Provider lock-in | Provider-specific SDKs, model names, and request code spread throughout the application. Changing providers can require application changes. |
+| No fallback | If the selected provider is unavailable or slow, the application may fail instead of using another deployment. |
+| No cost visibility | A single provider invoice may not show which application, team, or user caused the spend. |
+| Rate-limit surprises | One busy feature can consume a shared quota and affect other applications. |
+| Duplicate spend | Repeated identical requests can be sent to the model and billed repeatedly. |
+
+A gateway creates a single control point for these concerns.
+
+#### 1.2 Gateway architecture
+
+``` mermaid
+flowchart LR
+    A["RAG application"] <-->|"OpenAI-compatible API"| G["LiteLLM Gateway"]
+    G --> O["OpenAI hosted model"]
+    G --> AN["Anthropic hosted model"]
+    G --> V["Local vLLM server"]
+    G --> L["Other compatible model API"]
+    G <--> DB[("PostgreSQL<br/>keys and spend data")]
+```
+
+**Request flow:**
+
+1.  The application sends a chat or embedding request to the LiteLLM
+    endpoint.
+2.  The application supplies a gateway key and a model alias, such as
+    `chat-default`.
+3.  LiteLLM looks up the alias in its configuration.
+4.  The router selects a configured deployment.
+5.  LiteLLM calls the actual provider or local model server.
+6.  The gateway returns the response in the compatible API format.
+7.  Usage and spend information can be recorded for reporting and
+    key-level controls.
+
+---
+
+#### 2. What capabilities does a gateway provide?
+
+| Capability | Problem it solves | LiteLLM area shown in the PDF |
+|---|---|---|
+| Unified API | Provider lock-in and scattered SDKs | OpenAI-compatible `/v1` API |
+| Routing and fallback | Outages and slow providers | `router_settings` |
+| Virtual keys | Real provider keys distributed across applications | `/key/generate` |
+| Budgets and rate limits | Runaway spend and noisy neighbours | `max_budget`, `rpm_limit`, `tpm_limit` |
+| Spend tracking | Lack of cost visibility | PostgreSQL, key information and spend logs |
+| Caching | Repeated payment for the same request | `litellm_settings.cache` |
+
+A gateway is not just a proxy that forwards HTTP requests. It is also a
+control plane for model access, reliability, usage limits, and
+operational visibility.
+
+---
+
+#### 3. LiteLLM: Python SDK and Proxy Server
+
+LiteLLM is used in two main ways.
+
+##### 3.1 LiteLLM Python SDK
+
+The **Python SDK** provides a common function-call interface for
+invoking different model providers from Python code. It is useful when a
+script or Python service needs a unified model-call interface.
+
+Conceptual example:
+
+``` python
+from litellm import completion
+
+response = completion(
+    model="openai/gpt-4o-mini",
+    messages=[
+        {"role": "user", "content": "Explain what an LLM gateway does."}
+    ],
+)
+
+print(response.choices[0].message.content)
+```
+
+This example illustrates the SDK style of calling a model. The exact
+model identifier and provider credentials must match the environment.
+
+##### 3.2 LiteLLM Proxy Server
+
+The **LiteLLM Proxy Server** is a standalone gateway service.
+Applications send requests to the proxy, and the proxy manages model
+routing, keys, budgets, database-backed usage information, and other
+gateway features.
+
+The Day 5 lab uses the proxy server because the goal is to operate a
+shared gateway for an application rather than only call a model from one
+Python script.
+
+##### 3.3 Why LiteLLM in this bootcamp?
+
+The PDF highlights three reasons:
+
+-   **Open source and self-hosted:** the gateway can run in your own
+    environment, keeping provider keys and prompts within the
+    infrastructure boundary you control.
+-   **OpenAI-compatible API:** applications that already use the OpenAI
+    API format can often switch their base URL and key without changing
+    their request code.
+-   **Hosted and local model support:** the same gateway pattern can
+    reach hosted providers and local model servers such as vLLM.
+
+---
+
+#### 4. Unified API: keep application code independent of the provider
+
+The application should depend on the gateway interface rather than on a
+specific model provider.
+
+##### 4.1 Direct provider call versus gateway call
+
+| Setting | Direct provider call | Through LiteLLM |
+|---|---|---|
+| `LLM_BASE_URL` | `https://api.openai.com/v1` | `http://litellm:4000/v1` |
+| `LLM_API_KEY` | Real provider key | Gateway virtual key or configured gateway key |
+| `LLM_MODEL` | `gpt-4o-mini` | `chat-default` |
+
+Example environment configuration when calling a provider directly:
+
+``` dotenv
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_API_KEY=sk-real-provider-key
+LLM_MODEL=gpt-4o-mini
+```
+
+Example environment configuration when calling through LiteLLM:
+
+``` dotenv
+LLM_BASE_URL=http://litellm:4000/v1
+LLM_API_KEY=sk-virtual-key
+LLM_MODEL=chat-default
+```
+
+The application can continue using the same OpenAI-compatible client and
+request structure. The important change is that the base URL now points
+to LiteLLM, the application uses a gateway key, and it requests a model
+alias.
+
+> **Security principle:** The real provider key should remain in the
+> gateway environment. It should not be copied into every application
+> that needs model access.
+
+##### 4.2 Example using an OpenAI-compatible client
+
+``` python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url=os.environ["LLM_BASE_URL"],
+    api_key=os.environ["LLM_API_KEY"],
+)
+
+response = client.chat.completions.create(
+    model=os.getenv("LLM_MODEL", "chat-default"),
+    messages=[
+        {"role": "user", "content": "What is retrieval-augmented generation?"}
+    ],
+)
+
+print(response.choices[0].message.content)
+```
+
+The application code does not need to know which provider serves
+`chat-default`. The gateway resolves that alias using its configuration.
+
+---
+
+#### 5. Model aliases: ask for a role, not a vendor
+
+A **model alias** is a stable logical name that an application uses
+instead of a provider-specific model identifier.
+
+For example, the application can request `chat-default`. LiteLLM maps
+that alias to a real deployment such as `openai/gpt-4o-mini`.
+
+``` mermaid
+flowchart TD
+    APP["Application requests<br/>chat-default"]
+    CFG["LiteLLM configuration"]
+    M1["Day 5: hosted model<br/>openai/gpt-4o-mini"]
+    M2["Day 7: fine-tuned model"]
+    M3["Day 8: self-hosted vLLM"]
+    APP --> CFG
+    CFG --> M1
+    CFG -. "Configuration can be changed later" .-> M2
+    CFG -. "Configuration can be changed later" .-> M3
+```
+
+The PDF's example progression is:
+
+-   **Day 5:** `chat-default` maps to `openai/gpt-4o-mini`.
+-   **Day 7:** the same alias can map to a fine-tuned model.
+-   **Day 8:** the same alias can map to a self-hosted vLLM deployment.
+
+The application continues to request `chat-default`. The operator
+changes the mapping in `config.yaml`. This avoids changing application
+code, rebuilding the application image, or deploying a new application
+version solely because the underlying model changed.
+
+**Why this matters:** model selection becomes an operational
+configuration decision rather than a hard-coded application dependency.
+It also makes rollback easier: restore the previous mapping.
+
+---
+
+#### 6. LiteLLM `config.yaml`: the four main sections
+
+The Day 5 PDF divides the configuration into four sections.
+
+| Section | Responsibility | Example keys |
+|---|---|---|
+| `model_list` | Defines aliases and the real model deployments behind them | `model_name`, `litellm_params` |
+| `router_settings` | Controls retries, timeouts, routing, and fallbacks | `num_retries`, `fallbacks` |
+| `litellm_settings` | Controls caching, callbacks, and general LiteLLM behaviour | `cache`, `cache_params` |
+| `general_settings` | Controls gateway-wide settings such as the master key and database | `master_key`, `database_url` |
+
+##### 6.1 `model_list`
+
+`model_list` defines which models the gateway exposes. Each entry has a
+logical `model_name` and a `litellm_params` section describing the real
+provider/model and its connection parameters.
+
+Example based on the PDF:
+
+``` yaml
+model_list:
+  - model_name: chat-default
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+
+  - model_name: chat-fallback
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+
+  - model_name: embed-default
+    litellm_params:
+      model: openai/text-embedding-3-small
+      api_key: os.environ/OPENAI_API_KEY
+```
+
+Interpretation:
+
+-   `chat-default` is the primary chat alias requested by the
+    application.
+-   `chat-fallback` is a separate alias that can be used if the primary
+    alias fails.
+-   `embed-default` is the embedding alias used for embedding requests.
+-   `model` identifies the provider and actual model deployment.
+-   `api_key` tells LiteLLM to read the secret from an environment
+    variable.
+
+##### 6.2 `router_settings`
+
+`router_settings` controls how the gateway handles routing and failures.
+
+``` yaml
+router_settings:
+  num_retries: 2
+  timeout: 60
+  fallbacks:
+    - chat-default: [chat-fallback]
+```
+
+In this example:
+
+-   LiteLLM can retry a failed request up to two times according to the
+    configured retry behaviour.
+-   Each attempt has a timeout of 60 seconds.
+-   If `chat-default` cannot serve the request after the retry/failure
+    handling, LiteLLM can try `chat-fallback`.
+
+##### 6.3 `litellm_settings`
+
+This section controls general LiteLLM behaviour, including caching.
+
+``` yaml
+litellm_settings:
+  cache: true
+  cache_params:
+    type: local
+    ttl: 3600
+```
+
+This enables caching and uses a local cache with a time-to-live (TTL) of
+3,600 seconds in the PDF's lab example.
+
+##### 6.4 `general_settings`
+
+This section contains gateway-wide settings, including the master key
+and database connection.
+
+``` yaml
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+```
+
+The PDF identifies `master_key` and `database_url` as key settings. The
+exact environment-variable names and supported syntax must match the
+deployed LiteLLM version and configuration.
+
+##### 6.5 Keep secrets out of YAML
+
+Do not paste real provider keys or master keys into `config.yaml`.
+Reference environment variables instead.
+
+Example `.env` file (illustrative; do not commit the real file):
+
+``` dotenv
+LITELLM_MASTER_KEY=replace-with-a-strong-secret
+OPENAI_API_KEY=replace-with-provider-secret
+DATABASE_URL=postgresql://user:password@litellm-db:5432/litellm
+```
+
+The configuration can refer to an environment variable:
+
+``` yaml
+api_key: os.environ/OPENAI_API_KEY
+```
+
+Commit a safe `config.yaml` and an `.env.example` containing placeholder
+values. Never commit actual credentials.
+
+---
+
+#### 7. Run LiteLLM as a Docker Compose overlay
+
+The PDF's lab runs LiteLLM as an additional Compose overlay instead of
+requiring the entire existing application Compose file to be rewritten.
+
+A **Compose overlay** is an additional Compose file that adds services
+or overrides configuration from a base Compose file. In this lab, the
+overlay adds:
+
+-   The LiteLLM service, exposed on port `4000`.
+-   A PostgreSQL service named `litellm-db`.
+-   Environment overrides that point the application to the gateway.
+
+##### 7.1 Start the gateway
+
+The PDF shows the following command:
+
+``` bash
+# The .env file must define LITELLM_MASTER_KEY and OPENAI_API_KEY.
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.gateway.yml \
+  up -d --build
+```
+
+Check the running services:
+
+``` bash
+docker compose ps
+```
+
+Follow the LiteLLM logs:
+
+``` bash
+docker compose logs -f litellm
+```
+
+##### 7.2 Application environment in the overlay
+
+The PDF uses these values for the application:
+
+``` dotenv
+LLM_BASE_URL=http://litellm:4000/v1
+LLM_MODEL=chat-default
+EMBEDDING_MODEL=embed-default
+LLM_API_KEY=${LITELLM_MASTER_KEY}
+```
+
+`litellm` is the Compose service name. Within a shared Compose network,
+the application can use that service name to reach the gateway. The
+application should use the gateway URL rather than the public provider
+URL.
+
+For a production deployment, give applications appropriately scoped
+virtual keys instead of sharing the administrative master key.
+
+---
+
+#### 8. Test the gateway directly
+
+Test the gateway independently before debugging the application. This
+separates gateway problems from application configuration problems.
+
+##### 8.1 Check gateway health
+
+The PDF shows:
+
+``` bash
+curl localhost:4000/health/liveliness
+```
+
+A successful response indicates that the gateway's liveness endpoint is
+responding. Health endpoint names can vary by release.
+
+##### 8.2 List the available model aliases
+
+``` bash
+curl localhost:4000/v1/models \
+  -H "Authorization: Bearer $LITELLM_MASTER_KEY"
+```
+
+This checks whether the gateway exposes the expected aliases, such as
+`chat-default` and `embed-default`.
+
+##### 8.3 Send a chat request through an alias
+
+``` bash
+curl localhost:4000/v1/chat/completions \
+  -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "chat-default",
+    "messages": [
+      {"role": "user", "content": "Say hi"}
+    ]
+  }'
+```
+
+This request uses the alias `chat-default`, not a provider-specific
+model name. LiteLLM resolves the alias and sends the request to the
+configured deployment.
+
+##### 8.4 Debug one layer at a time
+
+Use this order:
+
+1.  **Is the gateway up?** Check the health endpoint and container
+    status.
+2.  **Can the gateway reach the provider?** Check gateway logs, provider
+    credentials, network access, and provider availability.
+3.  **Can the application reach the gateway?** Check the base URL,
+    Compose networking, and gateway key.
+4.  **Can the application complete its actual task?** Test the RAG or
+    other application workflow after the lower layers work.
+
+The PDF notes that endpoint names can change between LiteLLM releases.
+If an endpoint fails, verify the documentation for the image version
+being used.
+
+---
+
+#### 9. Routing: choosing between model deployments
+
+**Routing** is the process of selecting which configured model
+deployment receives a request. A single alias can represent multiple
+deployments, and the router chooses one based on the configured
+strategy.
+
+The PDF lists four strategies:
+
+| Strategy | How it selects a deployment | Typical use |
+|---|---|---|
+| `simple-shuffle` | Selects randomly, with optional weighting | Deployments with similar performance and capacity |
+| `least-busy` | Selects the deployment with the fewest requests in flight | Deployments with uneven request durations |
+| `latency-based-routing` | Selects based on recent response latency | Deployments in different regions or with different response times |
+| `usage-based-routing` | Selects based on token usage so far | Staying within per-deployment usage quotas |
+
+##### 9.1 Multiple deployments behind one alias
+
+To create a pool, define multiple entries in `model_list` with the same
+`model_name`. The router treats those entries as deployments available
+for the same alias.
+
+Example:
+
+``` yaml
+model_list:
+  - model_name: chat-default
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_KEY_A
+
+  - model_name: chat-default
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_KEY_B
+
+router_settings:
+  routing_strategy: simple-shuffle
+```
+
+Both deployments use the alias `chat-default`. The application still
+sends requests to `chat-default`; the router distributes those requests
+across the configured entries.
+
+##### 9.2 Benefits of multiple deployments
+
+-   **Load distribution:** requests can be spread across keys or
+    regions.
+-   **Higher combined capacity:** multiple deployments may provide more
+    aggregate rate-limit capacity, subject to provider account and
+    deployment limits.
+-   **Resilience:** one failing deployment does not necessarily make the
+    entire alias unavailable if another healthy deployment is available.
+
+The same pattern can be used for a hosted model and a self-hosted vLLM
+server, provided both deployments are configured compatibly.
+
+---
+
+#### 10. Retries, timeouts, and cooldowns
+
+These settings help the gateway handle transient failures and avoid
+repeatedly sending traffic to an unhealthy deployment.
+
+| Setting | Meaning | Operational consideration |
+|---|---|---|
+| `num_retries` | Number of retry attempts made for a failed call before the request gives up or proceeds through failure handling | Keep retries small; the PDF gives 2 as a typical example |
+| `timeout` | Maximum time allowed for an individual attempt before it times out | Choose a timeout that fits the application's user-facing latency requirement |
+| `allowed_fails` | Failure threshold used when deciding whether a deployment should be considered unhealthy | Avoid continuing to send requests to a repeatedly failing deployment |
+| `cooldown` | Period during which a deployment that has failed repeatedly is paused from receiving traffic | Gives an unhealthy backend time to recover |
+
+##### 10.1 Why retry count and timeout matter
+
+Retries can improve reliability when a failure is temporary. However,
+retries also increase total response time.
+
+The PDF gives this example:
+
+-   Timeout per attempt: 60 seconds.
+-   Retry count: 2.
+-   A request can wait approximately 3 minutes across the initial
+    attempt and two retries before fallback handling begins.
+
+``` mermaid
+flowchart TD
+    R["Request"] --> A1["Attempt 1<br/>up to 60 seconds"]
+    A1 -->|Failure| A2["Retry 1<br/>up to 60 seconds"]
+    A2 -->|Failure| A3["Retry 2<br/>up to 60 seconds"]
+    A3 -->|Still failing| F["Fallback handling"]
+    A1 -->|Success| S["Return response"]
+    A2 -->|Success| S
+    A3 -->|Success| S
+```
+
+This is a worst-case illustration, not a guarantee that every request
+waits for the full timeout. Actual timing depends on the failure type
+and implementation.
+
+**Important distinction:** retries help with brief or transient
+failures. They do not make a fully unavailable provider healthy. A
+suitable fallback and sensible timeout are still needed.
+
+---
+
+#### 11. Fallback: use another deployment after failure
+
+A **fallback** is an alternative model alias or deployment that the
+gateway tries when the primary route cannot successfully serve a
+request.
+
+The purpose is to prevent a failure in one model deployment from
+immediately becoming a failure visible to the application caller.
+
+##### 11.1 Fallback flow
+
+``` mermaid
+flowchart LR
+    R["Application request<br/>chat-default"] --> P["Primary alias"]
+    P -->|Fails| RT["Retry configured times"]
+    RT -->|Still fails| FB["Fallback alias<br/>chat-fallback"]
+    FB -->|Success| OUT["Return response to caller"]
+    P -->|Success| OUT
+```
+
+Example configuration:
+
+``` yaml
+router_settings:
+  num_retries: 2
+  fallbacks:
+    - chat-default: [chat-fallback]
+```
+
+The application asks for `chat-default`. If the primary alias fails
+after the configured retry handling, LiteLLM can attempt
+`chat-fallback`. If the fallback succeeds, the application receives a
+response without needing to select the fallback itself.
+
+##### 11.2 Fallback types described in the PDF
+
+| Fallback configuration | Trigger | Typical fallback target |
+|---|---|---|
+| `fallbacks` | Errors, outages, or rate limits | Another provider or model |
+| `context_window_fallbacks` | The prompt is too long for the selected model | A model with a larger context window |
+| `content_policy_fallbacks` | A provider refuses a request on policy grounds | Another model, subject to its own policy and suitability |
+
+A fallback should be tested deliberately. A fallback that has never been
+exercised is not proven to work.
+
+##### 11.3 Deliberately test a fallback
+
+The PDF's lab suggests making the primary deployment fail temporarily,
+for example by supplying an intentionally incorrect API key or API base
+for the primary model entry.
+
+Illustrative configuration:
+
+``` yaml
+model_list:
+  - model_name: chat-default
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: wrong-on-purpose
+
+  - model_name: chat-fallback
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+
+router_settings:
+  num_retries: 2
+  fallbacks:
+    - chat-default: [chat-fallback]
+```
+
+Then:
+
+``` bash
+docker compose restart litellm
+docker compose logs -f litellm
+```
+
+Call `chat-default` and inspect the logs. The expected evidence is that
+the primary route fails and is retried, then the fallback route returns
+a normal answer.
+
+**Safety note:** use a test environment for deliberate failures. Restore
+the correct primary credentials immediately after the test. Never leave
+an intentionally broken credential in a production configuration.
+
+---
+
+#### 12. Virtual keys: one key per application or team
+
+A **virtual key** is a gateway-issued credential that an application or
+user uses to access LiteLLM. It is not the real provider API key.
+LiteLLM can associate the virtual key with allowed models, budgets, rate
+limits, and metadata.
+
+The PDF distinguishes two key types:
+
+| Key type | Purpose | Where it should be used |
+|---|---|---|
+| Master key | Administrative access to the gateway | Admin operations only; never place it in an application |
+| Virtual key | Scoped access for an application, team, or user | Application configuration or approved client |
+
+##### 12.1 Generate a virtual key
+
+The PDF demonstrates this request:
+
+``` bash
+curl -X POST localhost:4000/key/generate \
+  -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "models": ["chat-default", "embed-default"],
+    "max_budget": 1.0,
+    "rpm_limit": 30,
+    "metadata": {
+      "team": "bootcamp"
+    }
+  }'
+```
+
+This example asks the gateway to generate a key that:
+
+-   Can use `chat-default` and `embed-default`.
+-   Has a budget of 1.0 (the PDF describes budgets in dollars).
+-   Is limited to 30 requests per minute.
+-   Carries metadata identifying the team as `bootcamp`.
+
+Use the returned virtual key in the application. Keep the master key
+restricted to administrative operations.
+
+##### 12.2 Why virtual keys matter: blast radius
+
+The **blast radius** is the amount of damage or exposure that can result
+when a credential is compromised.
+
+If every application uses a real provider key or a shared administrative
+key, one leaked credential can expose a large amount of provider
+capacity. If each application uses its own limited virtual key, the
+compromised key can be restricted to its permitted models and budget.
+The real provider key remains inside the gateway.
+
+``` mermaid
+flowchart TD
+    ADMIN["Gateway administrator"] --> MASTER["Master key<br/>admin operations only"]
+    MASTER --> GW["LiteLLM Gateway"]
+    GW --> K1["Virtual key: RAG app<br/>allowed models + budget"]
+    GW --> K2["Virtual key: evaluation app<br/>allowed models + budget"]
+    GW --> K3["Virtual key: internal tool<br/>allowed models + budget"]
+```
+
+---
+
+#### 13. Budgets and rate limits
+
+Budgets and rate limits protect the gateway and provider accounts from
+uncontrolled usage.
+
+| Control | What it limits | Behaviour when the limit is reached |
+|---|---|---|
+| `max_budget` | Total spend allowed for a key | Requests are rejected until the budget resets or is increased |
+| `budget_duration` | How often the budget resets | Defines the budget period, such as daily or monthly |
+| `rpm_limit` | Requests per minute | Excess requests are rejected, typically with HTTP 429 |
+| `tpm_limit` | Tokens per minute | Helps protect a shared token-throughput quota |
+| `models` | Which model aliases the key may use | Requests for unapproved aliases are refused |
+
+##### 13.1 Example
+
+``` json
+{
+  "models": ["chat-default", "embed-default"],
+  "max_budget": 1.0,
+  "rpm_limit": 30,
+  "tpm_limit": 10000,
+  "metadata": {
+    "team": "rag-platform"
+  }
+}
+```
+
+This is an illustrative key configuration. The actual allowed fields and
+units must be checked against the LiteLLM version in use.
+
+**Practical lab tip:** start with a deliberately low budget so that the
+budget-rejection behaviour is easy to observe. Do not use an
+artificially low limit in a production workload without understanding
+its effect on users.
+
+---
+
+#### 14. Cost tracking: understand who spent what
+
+Cost tracking helps operators understand model usage by key, user, team,
+or application.
+
+The PDF describes the process as four stages:
+
+1.  **Count tokens:** collect input-token and output-token usage for
+    each model call.
+2.  **Price the usage:** use a model pricing table to estimate the cost
+    of the call.
+3.  **Store the records:** persist key, user, and team usage information
+    in PostgreSQL.
+4.  **Report the spend:** inspect key information, spend logs, and the
+    administration UI.
+
+``` mermaid
+flowchart LR
+    CALL["Model call"] --> TOK["Input and output<br/>token counts"]
+    TOK --> PRICE["Model price table<br/>calculates estimated cost"]
+    PRICE --> DB[("PostgreSQL<br/>usage and spend records")]
+    DB --> REPORT["Key information,<br/>spend logs and reports"]
+```
+
+##### 14.1 Important limitations
+
+-   Gateway cost values are calculated estimates; they are not the
+    provider's final invoice. Reconcile them with the provider invoice.
+-   Custom or self-hosted models may show zero cost if a price has not
+    been configured for them.
+-   Add metadata such as `team` and `app` to keys so that usage can be
+    grouped meaningfully.
+
+Example metadata:
+
+``` json
+{
+  "metadata": {
+    "team": "platform",
+    "app": "internal-rag"
+  }
+}
+```
+
+This metadata makes it easier to answer questions such as:
+
+-   How much estimated model spend came from the RAG application?
+-   Which team is consuming the most tokens?
+-   Which virtual key is responsible for a usage spike?
+
+---
+
+#### 15. Caching: exact cache and semantic cache
+
+**Caching** stores a result so that a repeated request can be served
+without making another model call. This can reduce latency and avoid
+paying for repeated identical model requests.
+
+The PDF distinguishes exact caching from semantic caching.
+
+| Aspect | Exact cache | Semantic cache |
+|---|---|---|
+| Cache hit condition | The request is identical | The meaning of the new request is sufficiently similar to a stored request |
+| Required infrastructure | A cache store, such as in-memory storage or Redis | Embeddings and a vector store |
+| Main risk | Generally lower for identical inputs, although context and identity still matter | A similar but meaningfully different question may receive an incorrect cached answer |
+| Best fit | Repeated identical prompts | Paraphrased repeats and FAQ-style traffic |
+| Day 5 lab | Used: local in-memory cache | Stretch goal |
+
+##### 15.1 Exact caching
+
+An exact cache checks whether the incoming request matches a previously
+cached request. If it matches and the cache entry is still valid, the
+gateway can return the cached result instead of calling the model again.
+
+Example configuration from the PDF:
+
+``` yaml
+litellm_settings:
+  cache: true
+  cache_params:
+    type: local
+    ttl: 3600
+```
+
+`ttl` means **time to live**. In this example, a cache entry is
+configured to remain valid for 3,600 seconds (one hour).
+
+Conceptual flow:
+
+``` mermaid
+flowchart TD
+    Q["Incoming model request"] --> C{"Matching cache entry?"}
+    C -->|Yes| HIT["Return cached response"]
+    C -->|No| MODEL["Call selected model"]
+    MODEL --> SAVE["Store response in cache"]
+    SAVE --> OUT["Return model response"]
+```
+
+##### 15.2 Semantic caching
+
+A semantic cache compares the meaning of a new request with previously
+stored requests. It generally uses embeddings and a vector store to find
+semantically similar prompts.
+
+For example:
+
+-   Stored question: "How do I reset my password?"
+-   New question: "What is the process for changing my password?"
+
+An exact cache may treat these as different strings. A semantic cache
+may consider them similar and retrieve a prior response if the
+similarity threshold and application rules allow it.
+
+Semantic caching needs careful threshold selection and validation.
+Similar wording does not always mean the user is asking the same
+question.
+
+##### 15.3 Caching pitfalls in RAG systems
+
+Caching RAG responses requires particular care because answers depend on
+retrieved documents, user permissions, and the current knowledge base.
+
+###### A. Stale answers
+
+If the knowledge base changes, a cached answer may still reflect the old
+documents until the cache entry expires.
+
+**Controls:**
+
+- Use an appropriately short TTL for information that
+changes frequently. - Invalidate or clear relevant cache entries after
+document ingestion or updates. - Consider including a knowledge-base or
+index version in the cache identity when designing a production cache.
+
+###### B. Private data leakage
+
+A response generated using one user's private documents must never be
+returned to another user.
+
+**Controls:**
+
+- Do not share cache entries across users or tenants when the response depends on private data.
+- Include the correct user, tenant, permission scope, and retrieval context in the cache identity where caching is permitted.
+- Avoid caching sensitive or user-specific prompts unless isolation is guaranteed.
+
+###### C. Randomness and generation settings
+
+A model configured with a high temperature can produce different
+responses for the same prompt. Caching stores one generated response and
+reuses it, which removes that variation for cache hits.
+
+This may be acceptable for factual question answering but undesirable
+for creative generation where varied outputs are expected.
+
+**Design rule:** caching is not automatically safe just because two
+prompts look identical. The full request context, user identity,
+retrieval state, and generation settings can affect whether reuse is
+correct.
+
+---
+
+#### 16. Run the gateway responsibly
+
+The gateway is a critical shared dependency. If it becomes unavailable,
+applications that rely on it may lose access to every configured model.
+
+The PDF highlights four operational responsibilities.
+
+##### 16.1 Plan for gateway availability
+
+If the gateway is down, all model calls routed through it can fail. Plan
+health checks and replicas as the deployment evolves. The PDF references
+Kubernetes as a later bootcamp topic.
+
+##### 16.2 Keep the gateway private
+
+Do not expose the gateway publicly without authentication and TLS. Only
+the applications and administrators that need access should be able to
+reach it.
+
+##### 16.3 Treat logs as sensitive
+
+Request logs and spend logs may contain user prompts, document excerpts,
+or other sensitive information. Decide:
+
+-   Which request fields should be logged.
+-   Whether prompt and response content should be excluded or redacted.
+-   Who can read the logs.
+-   How long logs should be retained.
+
+##### 16.4 Rotate and revoke keys
+
+Rotate the master key and provider keys according to the organisation's
+secret-management process. Revoke virtual keys that are no longer
+needed.
+
+Operational checklist:
+
+-   [ ] Gateway is not publicly exposed without authentication and TLS.
+-   [ ] Only required application services can reach the gateway.
+-   [ ] Master key is restricted to administrative use.
+-   [ ] Applications use scoped virtual keys.
+-   [ ] Provider keys are stored as secrets or environment variables.
+-   [ ] Prompt and response logging follows data-handling requirements.
+-   [ ] Key rotation and virtual-key revocation procedures exist.
+-   [ ] Health checks and recovery plans are defined.
+-   [ ] Gateway availability is monitored because it is a shared
+    dependency.
+
+---
+
+#### 17. Troubleshooting common gateway errors
+
+The PDF provides the following troubleshooting table.
+
+| Symptom | Likely cause | What to check |
+|---|---|---|
+| `401 Unauthorized` | Missing or incorrect key in the `Authorization` header | `LLM_API_KEY` and the gateway master/virtual key |
+| Model not found | Requested alias is not present in `model_list` | Run `curl /v1/models` and check `config.yaml` |
+| Connection refused | Incorrect host, another container using `localhost`, or gateway not ready | `docker compose ps`, service hostname, and logs |
+| `429 Too Many Requests` | The key's `rpm_limit` or provider rate limit has been reached | Key limits and provider quota |
+| Budget exceeded | The key has reached `max_budget` | Key information and budget configuration |
+| Gateway exits during startup | Database is not ready or `DATABASE_URL` is invalid | `docker compose logs litellm` and database configuration |
+
+##### 17.1 A disciplined troubleshooting order
+
+``` mermaid
+flowchart TD
+    A["Check gateway process and health"] --> B["Check provider connectivity and credentials"]
+    B --> C["Check application-to-gateway URL and key"]
+    C --> D["Check model alias and application request"]
+    D --> E["Test the complete RAG/application workflow"]
+```
+
+Do not start by changing the RAG application's prompt or retrieval logic
+if the gateway itself is unreachable. Verify each infrastructure layer
+in sequence.
+
+---
+
+#### 18. Day 5 lab: fallback, caching, and cost tracking
+
+The lab connects the concepts into one working gateway.
+
+##### Step 1 --- Start the gateway
+
+Start the Docker Compose overlay and check that the gateway is healthy.
+
+``` bash
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.gateway.yml \
+  up -d --build
+
+docker compose ps
+docker compose logs -f litellm
+```
+
+Then test the model list:
+
+``` bash
+curl localhost:4000/v1/models \
+  -H "Authorization: Bearer $LITELLM_MASTER_KEY"
+```
+
+##### Step 2 --- Point the application to LiteLLM
+
+Set the application environment to use the gateway:
+
+``` dotenv
+LLM_BASE_URL=http://litellm:4000/v1
+LLM_MODEL=chat-default
+EMBEDDING_MODEL=embed-default
+LLM_API_KEY=${LITELLM_MASTER_KEY}
+```
+
+For a production-style setup, use a virtual key scoped to the
+application instead of the master key.
+
+Ask a question through the RAG application and verify that it receives
+an answer.
+
+##### Step 3 --- Generate a virtual key
+
+Create a key with a small budget and a request limit.
+
+``` bash
+curl -X POST localhost:4000/key/generate \
+  -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "models": ["chat-default", "embed-default"],
+    "max_budget": 1.0,
+    "rpm_limit": 30,
+    "metadata": {"team": "bootcamp"}
+  }'
+```
+
+Record the returned key securely and configure the application to use
+it.
+
+##### Step 4 --- Prove fallback works
+
+Temporarily make the primary deployment fail in a controlled lab
+environment. The PDF suggests using a deliberately incorrect primary API
+key or API base, restarting LiteLLM, and making a request to the primary
+alias.
+
+``` bash
+docker compose restart litellm
+docker compose logs -f litellm
+```
+
+Expected evidence:
+
+-   The primary deployment reports an error.
+-   Retry handling is visible in the logs.
+-   LiteLLM attempts the configured fallback.
+-   The fallback returns a normal answer.
+
+Restore the correct primary configuration after the test.
+
+##### Step 5 --- Prove caching works
+
+Send the same request twice.
+
+Record the latency for both calls:
+
+| Request | Expected behaviour |
+|---|---|
+| First identical request | Cache miss; model is called; result is stored |
+| Second identical request | Cache hit; stored result is returned more quickly |
+
+The exact latency improvement depends on the model, network, and cache
+implementation. The important evidence is that the repeated request is
+served from the cache.
+
+##### Step 6 --- Inspect spend
+
+Inspect the virtual key's usage and spend information in the gateway.
+Confirm that usage is associated with the correct key and metadata.
+
+##### 18.1 Lab evidence checklist
+
+-   [ ] Gateway is healthy.
+-   [ ] Gateway lists the configured aliases.
+-   [ ] RAG application answers through the gateway.
+-   [ ] A virtual key with a budget and rate limit works.
+-   [ ] A forced primary failure is served by the fallback.
+-   [ ] Logs show the primary failure, retries, and fallback.
+-   [ ] The second identical request is faster or otherwise evidenced as
+    a cache hit.
+-   [ ] The key's spend/usage information can be inspected.
+
+Keep the following evidence:
+
+-   `config.yaml` with explanatory comments.
+-   Logs showing fallback behaviour.
+-   First-request and second-request latency measurements.
+-   Virtual-key spend output.
+
+**Never commit real keys.** Commit `config.yaml` and a placeholder-only
+`.env.example`, not the real `.env` file.
+
+---
+
+#### 19. Quick knowledge check
+
+Try to answer these without looking at the explanations.
+
+##### Q1. Why does the application request `chat-default` instead of a provider model name?
+
+**Answer:** `chat-default` is a stable model alias. LiteLLM maps it to
+the actual provider/model deployment. The operator can change the
+underlying model in gateway configuration without changing application
+code.
+
+##### Q2. What is the difference between a master key and a virtual key?
+
+**Answer:** The master key is an administrative credential for gateway
+management and must not be placed in an application. A virtual key is a
+scoped credential issued to an application, team, or user and can have
+allowed models, budgets, rate limits, and metadata.
+
+##### Q3. When does a fallback take over?
+
+**Answer:** A fallback is attempted when the primary route cannot serve
+the request and the configured retry/failure handling has been
+exhausted, subject to the gateway's fallback configuration and the type
+of failure.
+
+##### Q4. Name one risk of caching RAG answers.
+
+**Answer:** A cached answer can become stale after the knowledge base
+changes. Another important risk is returning one user's private-document
+answer to another user if cache entries are not isolated by identity and
+permissions.
+
+##### Q5. What happens if two `model_list` entries share the same `model_name`?
+
+**Answer:** They are treated as multiple deployments behind the same
+alias. The router can distribute requests across those deployments
+according to its routing strategy.
+
+---
+
+#### 20. Key takeaways
+
+1.  **One doorway for every model:** a gateway provides a common
+    OpenAI-compatible API so applications do not need to integrate
+    directly with every provider.
+2.  **Ask for roles, not vendors:** aliases such as `chat-default`
+    separate application code from the actual model deployment.
+3.  **Plan for failure:** retries, timeouts, cooldowns, and tested
+    fallbacks help the system handle provider failures.
+4.  **Give every application its own key:** scoped virtual keys with
+    budgets and rate limits reduce the impact of a leaked credential and
+    make usage attributable.
+5.  **Track spend:** token counts and model pricing estimates provide
+    visibility by key, user, team, or application; reconcile estimates
+    with provider invoices.
+6.  **Cache with care:** exact caching can reduce repeated cost and
+    latency, but RAG caching must account for stale documents, user
+    privacy, permissions, and generation randomness.
+7.  **Protect the gateway:** keep it private, secure it with
+    authentication and TLS, manage secrets carefully, and treat logs as
+    potentially sensitive.
+
+---
+
+#### 21. Before Day 6
+
+The PDF's wrap-up asks learners to:
+
+-   Finish the Day 5 lab and keep the gateway running.
+-   Commit `config.yaml` and `.env.example`, but never commit real keys.
+-   Record evidence of fallback and caching behaviour.
+-   Install the MLflow Python package in preparation for Day 6:
+
+``` bash
+pip install mlflow
+```
+
+##### Day 6 preview: MLflow
+
+The next module covers **experiment tracking and model registry with
+MLflow**, including:
+
+-   Tracking runs, parameters, metrics, and artifacts.
+-   Comparing prompt and model experiments.
+-   Registering and versioning a model.
+
+The next lab is to track and compare prompt and model experiments in
+MLflow.
+
+---
+
+#### 22. Glossary
+
+| Term | Meaning |
+|---|---|
+| Model gateway | A central service that applications use to access multiple model providers or deployments through a common interface. |
+| LiteLLM Proxy | The standalone LiteLLM gateway server used to centralize model access and operational controls. |
+| Provider | The service or infrastructure that hosts and serves a model, such as a hosted API provider or a local inference server. |
+| Deployment | A configured instance or endpoint of a model that can receive inference requests. |
+| Model alias | A stable logical name, such as `chat-default`, mapped by the gateway to one or more actual model deployments. |
+| Routing | Selecting a deployment to handle a request. |
+| Retry | Repeating a failed request attempt according to configured rules. |
+| Timeout | The maximum time allowed for an operation or attempt before it is stopped. |
+| Fallback | An alternative model route used when the primary route cannot serve a request. |
+| Master key | An administrative gateway credential. |
+| Virtual key | A gateway-issued credential scoped to an application, user, or team. |
+| Budget | A maximum permitted spend associated with a key or other configured scope. |
+| RPM | Requests per minute. |
+| TPM | Tokens per minute. |
+| Cost tracking | Recording token usage and estimating spend for model calls. |
+| Exact cache | A cache that reuses a response for an identical request. |
+| Semantic cache | A cache that may reuse a response when a new request is sufficiently similar in meaning to a stored request. |
+| TTL | Time to live; the duration for which a cache entry remains valid. |
+| Blast radius | The scope of damage or exposure if a credential or component is compromised. |
+| Compose overlay | An additional Docker Compose file that extends or overrides a base Compose configuration. |
+| OpenAI-compatible API | An API interface that follows the OpenAI request/response conventions, allowing compatible clients to call another service by changing configuration. |
+
