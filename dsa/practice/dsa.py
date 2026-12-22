@@ -2,6 +2,8 @@
 # 1. Iterating Over a List
 # fruits = ["apple", "banana", "cherry"]
 # print(f"Length = {len(fruits)}")
+# for fruit in fruits:
+
 # for fruit in reversed(fruits):
 #     print(fruit, end=' ')
 
@@ -106,7 +108,38 @@ def get_concatenation(numbers)-> List[int]:
     return ans
 
 # [1, 2, 3, 1, 2, 3] = [1, 2 ,3]
-numbers = [1, 2, 3]
-print(get_concatenation(numbers))
+# numbers = [1, 2, 3]
+# print(get_concatenation(numbers))
 
+def contains_duplicate1(numbers):
+    for i in range(len(numbers)):
+        for j in range(i+1, len(numbers)):
+            if numbers[i] == numbers[j]:
+                return True
+    return False
+
+# TC = O(n), SC = O(n)
+def contains_duplicate2(numbers):
+    seen = {}
+    for num in numbers:
+        if num in seen:
+            return True
+        seen[num] = False
+    return False
+
+# TC = O(n), SC = O(n)
+def contains_duplicate2(numbers):
+    seen = set()
+    for num in numbers:
+        if num in seen:
+            return True
+        seen.add(num)
+    return False
+
+# TC = O(n), SC = O(n)
+def contains_duplicate(numbers):
+    return len(set(numbers)) < len(numbers)
+
+numbers = [1, 2, 3, 4, 5]
+print(contains_duplicate(numbers))
 
