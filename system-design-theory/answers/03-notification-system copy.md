@@ -118,7 +118,10 @@ Functional requirements describe what the system must do.
 We should prioritize the following three requirements.
 
 **Requirement 1: Send notifications to individual users**
+**Requirement 2: Send campaigns to a segment of users**
+**Requirement 3: Manage user notification preferences**
 
+**Requirement 1: Send notifications to individual users**
 Upstream services should be able to request notifications through push, email, or SMS.
 
 The system must support both:
@@ -209,11 +212,9 @@ Let's establish a hypothetical workload.
 - Campaign delivery target: 5 minutes.
 
 Average throughput:
-
-\[
+$$
 \frac{10,000,000}{86,400} \approx 116
-\]
-
+$$
 So the average load is approximately 116 notifications per second.
 
 However, average throughput does not represent the actual challenge.
@@ -222,10 +223,10 @@ Promotional campaigns can create sudden traffic spikes.
 
 For example, if a marketing service sends a campaign to one million users and expects delivery within five minutes:
 
-\[
+$$
 \frac{1,000,000}{300}
 \approx 3,333
-\]
+$$
 
 The system must process approximately 3,333 notifications per second for that campaign alone.
 
