@@ -169,6 +169,8 @@ s = "racecar"
 t = "carrace"
 # print(is_anagram(s, t))
 
+# TC = O(n^2)
+# SC = O(1)
 def two_sum1(nums, target):
     for i in range(len(nums)-1):
         for j in range(i+1, len(nums)):
@@ -176,6 +178,8 @@ def two_sum1(nums, target):
                 return [i, j]
     return []
 
+# TC = O(n)
+# SC = O(n)
 def two_sum(nums, target):
     prevMap = {}
     for i, num in enumerate(nums):
