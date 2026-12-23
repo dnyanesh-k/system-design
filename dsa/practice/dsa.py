@@ -148,11 +148,14 @@ numbers = [1, 2, 3, 4, 5]
 def is_anagram1(s, t):
     if len(s) != len(t):
         return False
-    
+
+    # empty dictionary
     count_s = {}
     count_t = {}
     for i in range(len(s)):
-        count_s[s[i]] = 1 + count_s.get(s[i], 0)
+        # dictionary[key] = 1 + dictionary.get(key, default_value)
+        count_s[s[i]] = 1 + count_s.get(s[i], 0)  # If the key exists, return its existing value else return default value
+        # e.g => count_s['r'] = 1
         count_t[t[i]] = 1 + count_t.get(t[i], 0)
     return count_s == count_t
 
@@ -164,4 +167,26 @@ def is_anagram(s, t):
 
 s = "racecar"
 t = "carrace"
-print(is_anagram(s, t))  
+# print(is_anagram(s, t))
+
+def two_sum1(nums, target):
+    for i in range(len(nums)-1):
+        for j in range(i+1, len(nums)):
+            if nums[i] + nums[j] == target:
+                return [i, j]
+    return []
+
+def two_sum(nums, target):
+    prevMap = {}
+    for i, num in enumerate(nums):
+        diff = target - num
+
+        if diff in prevMap:
+            return [prevMap[diff], i]
+        
+        prevMap[num] = i
+
+nums = [0,3,4,5,6]
+target = 7
+print(two_sum(nums, target))
+# {'7':0, '4':1, '3'}
