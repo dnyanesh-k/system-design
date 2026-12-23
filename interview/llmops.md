@@ -4,7 +4,7 @@
 1. [LLMOps Foundations & Environment Setup](#1-llmops-foundation-and-env-setup)
 2. [Docker 1](#2-docker-1)
 3. [LiteLLM Fateway](#3-litellm-gateway)
-
+4. [MLflow](#4-mlflow)
 ---
 
 ## 1. LLMOps Foundations & Environment Setup
@@ -4027,3 +4027,1654 @@ MLflow.
 | Compose overlay | An additional Docker Compose file that extends or overrides a base Compose configuration. |
 | OpenAI-compatible API | An API interface that follows the OpenAI request/response conventions, allowing compatible clients to call another service by changing configuration. |
 
+## MLflow --- Reproducible Experiments and Versioned Models
+
+### 1. Introduction to [MLflow](https://mlflow.org/)
+
+#### 1.1 What is MLflow?
+
+MLflow is an open-source platform used to manage the machine-learning
+lifecycle. In this module, the main focus is **experiment tracking** and
+the **Model Registry**.
+
+For an LLM application, MLflow helps record exactly how an experiment
+was configured, what results it produced, which files were used, and
+which model or configuration was eventually selected for deployment.
+
+For example, imagine that a Retrieval-Augmented Generation (RAG)
+application is producing poor answers. You experiment with:
+
+-   Different prompt versions.
+-   Different chunk sizes.
+-   Different retrieval values such as `top_k`.
+-   Different embedding models.
+-   Different LLM gateway aliases and sampling settings.
+
+Without experiment tracking, it is difficult to know which combination
+produced the best result or to reproduce that result later. MLflow gives
+the team a central place to record and compare these experiments.
+
+**Core idea:** MLflow helps answer, *"Which change improved the result,
+and can we prove and reproduce it?"*
+
+#### 1.2 Why experiment tracking is needed
+
+Without a tracking system, teams commonly face the following problems:
+
+1.  **Configuration is forgotten:** An experiment may work well, but
+    nobody remembers the exact prompt, chunk size, model, or other
+    settings.
+2.  **Results are maintained manually:** Scores copied into spreadsheets
+    become outdated and are difficult to audit.
+3.  **Results cannot be reproduced:** A teammate may rerun the same
+    notebook but obtain different results because the original
+    configuration, data, or dependencies were not recorded.
+4.  **Work is isolated:** Experiments may exist only on one developer's
+    laptop or in a notebook.
+5.  **Model versions are unclear:** The team may not know which model or
+    configuration is currently serving production traffic.
+6.  **Rollback is difficult:** If a new version performs poorly, the
+    team may not know which previous version was good or how to restore
+    it.
+
+MLflow addresses these problems through a central tracking server,
+experiment/run records, artifact storage, and a Model Registry.
+
+#### 1.3 MLflow and an LLM gateway solve different problems
+
+An LLM gateway and MLflow complement one another, but they have
+different responsibilities.
+
+  -----------------------------------------------------------------------
+  LLM gateway                         MLflow
+  ----------------------------------- -----------------------------------
+  Provides a common API for accessing Records experiments and their
+  models.                             outcomes.
+
+  Can manage model aliases, retries,  Records which model alias and
+  and fallbacks.                      settings an experiment used.
+
+  Can track request usage, budgets,   Helps determine what changed and
+  and cost.                           how that change affected quality,
+                                      latency, or cost.
+
+  Handles model-call routing.         Handles experiment comparison and
+                                      model/configuration versioning.
+  -----------------------------------------------------------------------
+
+For example, the gateway may tell you how much a request to
+`chat-default` cost. MLflow can help determine whether changing the
+prompt or retrieval configuration while using that alias improved the
+evaluation results.
+
+#### 1.4 Main capabilities covered in this module
+
+  -----------------------------------------------------------------------
+  Capability                          Purpose
+  ----------------------------------- -----------------------------------
+  Tracking                            Record experiments, runs,
+                                      parameters, metrics, tags, and
+                                      artifacts.
+
+  Comparing                           Compare runs to identify promising
+                                      configurations.
+
+  Artifact management                 Store prompts, configuration files,
+                                      plots, and model files.
+
+  Model Registry                      Maintain named models and numbered
+                                      versions linked to their
+                                      originating runs.
+
+  Aliases and rollback                Point an application to a chosen
+                                      version and move the alias when
+                                      promoting or rolling back.
+  -----------------------------------------------------------------------
+
+MLflow is open source and can be self-hosted. Self-hosting allows the
+team to operate the tracking service within its own environment, subject
+to appropriate access controls and security configuration.
+
+### 2. MLflow Architecture
+
+#### 2.1 High-level architecture
+
+An MLflow deployment commonly has a tracking server, a backend store,
+and an artifact store.
+
+``` mermaid
+flowchart LR
+    A[Scripts and notebooks] --> S[MLflow Tracking Server]
+    B[Evaluation jobs] --> S
+    C[CI pipeline] --> S
+
+    S --> T[Tracking API]
+    S --> U[Web UI]
+    S --> R[Model Registry]
+
+    S --> DB[(Backend store<br/>Parameters, metrics, tags,<br/>run metadata and registry data)]
+    S --> AS[(Artifact store<br/>Prompts, configs, plots,<br/>models and other files)]
+
+    U --> H[Developer compares runs]
+    R --> APP[Applications and pipelines]
+    APP -->|Load model by alias| R
+```
+
+**How the components work together:**
+
+1.  A training script, notebook, evaluation job, or CI pipeline sends
+    tracking information to the MLflow Tracking Server.
+2.  The Tracking API accepts run information such as parameters,
+    metrics, tags, and artifact uploads.
+3.  The backend store persists structured metadata.
+4.  The artifact store holds files and model artifacts.
+5.  The Web UI lets developers inspect experiments, runs, metrics, and
+    artifacts.
+6.  The Model Registry manages named models, versions, and aliases.
+7.  Applications can load a registered model through a registry URI,
+    often using an alias rather than hard-coding a version number.
+
+#### 2.2 MLflow Tracking Server
+
+The **Tracking Server** is the central service to which MLflow clients
+send experiment information.
+
+It provides:
+
+-   A Tracking API for logging and retrieving experiment information.
+-   A Web UI for inspecting and comparing runs.
+-   Model Registry functionality for registering and managing model
+    versions.
+
+A central server is useful when multiple developers, scripts, and CI
+jobs need to write to and inspect the same tracking system.
+
+#### 2.3 Backend store
+
+The **backend store** stores structured metadata about experiments and
+runs.
+
+Typical information includes:
+
+-   Experiment and run metadata.
+-   Parameters.
+-   Metrics.
+-   Tags.
+-   Model Registry metadata and version information.
+
+This information is relatively small and structured, so it belongs in a
+database.
+
+Examples used in the bootcamp:
+
+-   SQLite for a local lab or small setup.
+-   PostgreSQL or MySQL for a production-oriented setup.
+
+#### 2.4 Artifact store
+
+The **artifact store** stores files generated or used by an experiment.
+
+Examples include:
+
+-   Prompt files.
+-   `config.yaml` files.
+-   Evaluation reports and plots.
+-   Dependency files such as `requirements.txt`.
+-   Model files and packaged model artifacts.
+
+Artifacts are file-like and may be much larger than run metadata. They
+are therefore stored in a filesystem or object-storage service rather
+than being treated as ordinary parameter/metric records.
+
+Examples include:
+
+-   A local directory.
+-   A directory mounted into a Docker volume.
+-   Amazon S3, Google Cloud Storage, or Azure Blob Storage.
+
+#### 2.5 Backend store versus artifact store
+
+  -----------------------------------------------------------------------
+  Aspect                  Backend store           Artifact store
+  ----------------------- ----------------------- -----------------------
+  Stores                  Structured run metadata Files and directories
+
+  Examples                Parameters, metrics,    Prompts, configs,
+                          tags, registry metadata plots, models
+
+  Typical technology      SQLite, PostgreSQL,     Local filesystem, S3,
+                          MySQL                   GCS, Azure Blob
+
+  Data shape              Small and structured    File-like and often
+                                                  larger
+
+  Main purpose            Search, filter, and     Preserve the files
+                          inspect runs            needed to inspect or
+                                                  reproduce a run
+  -----------------------------------------------------------------------
+
+**Interview point:** MLflow does not normally store every prompt file or
+model binary as a parameter in the backend database. It stores
+structured metadata in the backend store and file-based artifacts in the
+artifact store.
+
+#### 2.6 Local, lab, and production storage setups
+
+  -----------------------------------------------------------------------
+  Setup             Backend store     Artifact store    Suitable for
+  ----------------- ----------------- ----------------- -----------------
+  Quick local setup Local tracking    Local folder      Individual
+                    files                               experimentation
+
+  Bootcamp lab      SQLite file in a  Folder in a       Learning and
+                    Docker volume     Docker volume     small teams
+
+  Production        PostgreSQL or     S3, GCS, or Azure Teams, shared
+                    MySQL             Blob              access, and
+                                                        backups
+  -----------------------------------------------------------------------
+
+The exact production architecture depends on the MLflow version,
+deployment model, security requirements, and storage configuration.
+
+### 3. Running the MLflow Tracking Server
+
+#### 3.1 Docker Compose configuration
+
+The bootcamp starts MLflow using Docker Compose. The following is the
+configuration pattern shown in the material:
+
+``` yaml
+services:
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:latest
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --default-artifact-root /mlflow/artifacts
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflow_data:/mlflow
+
+volumes:
+  mlflow_data:
+```
+
+**What the important settings mean:**
+
+-   `image`: The container image used to run the MLflow server.
+-   `mlflow server`: Starts the MLflow tracking service.
+-   `--host 0.0.0.0`: Makes the server listen on all network interfaces
+    inside the container.
+-   `--port 5000`: Runs the service on port `5000` inside the container.
+-   `--backend-store-uri`: Specifies where structured tracking metadata
+    is stored. Here it is a SQLite database at `/mlflow/mlflow.db`.
+-   `--default-artifact-root`: Specifies the default location for run
+    artifacts.
+-   `ports`: Maps host port `5000` to container port `5000`.
+-   `volumes`: Persists MLflow data beyond the lifecycle of an
+    individual container.
+
+For an actual deployment, pin a tested MLflow image version rather than
+relying on the mutable `latest` tag. Also configure access control and
+artifact serving/storage appropriately.
+
+#### 3.2 Start the server
+
+``` bash
+docker compose \
+  -f mlflow/docker-compose.mlflow.yml \
+  up -d
+```
+
+Check that the container is running:
+
+``` bash
+docker container ls
+```
+
+Set the tracking URI in the terminal where the experiment script will
+run:
+
+``` bash
+export MLFLOW_TRACKING_URI=http://localhost:5000
+```
+
+Open the Web UI:
+
+``` text
+http://localhost:5000
+```
+
+On Windows PowerShell, the environment-variable syntax is different:
+
+``` powershell
+$env:MLFLOW_TRACKING_URI = "http://localhost:5000"
+```
+
+#### 3.3 Why `MLFLOW_TRACKING_URI` matters
+
+The tracking URI tells the MLflow client which tracking server should
+receive the run information.
+
+If it is not set, MLflow may use a local tracking location such as an
+`mlruns` directory, depending on the client configuration and MLflow
+version. In that situation, the run may not appear in the server UI
+because it was recorded somewhere else.
+
+Check the value:
+
+``` bash
+echo $MLFLOW_TRACKING_URI
+```
+
+### 4. MLflow UI and Tracking Vocabulary
+
+#### 4.1 Experiments
+
+An **experiment** is a named group of related runs that investigate a
+particular question.
+
+For example:
+
+``` text
+Experiment: llmops-rag-prompt-retrieval
+```
+
+This experiment might investigate how prompt versions, chunk sizes, and
+retrieval settings affect RAG answer quality.
+
+Use one experiment to group runs that belong to the same investigation.
+The experiment name should describe the question or task being studied.
+
+#### 4.2 Runs
+
+A **run** is one execution or attempt within an experiment. It records
+one configuration and the results produced by that configuration.
+
+For example:
+
+``` text
+Run: topk4-chunk500
+```
+
+This run might use:
+
+``` text
+top_k = 4
+chunk_size = 500
+prompt_version = v2
+```
+
+A run records the information needed to understand what was tested and
+what happened.
+
+#### 4.3 The four main types of run information
+
+Every run can contain parameters, metrics, tags, and artifacts.
+
+  -------------------------------------------------------------------------
+  Type                    Meaning                 Example
+  ----------------------- ----------------------- -------------------------
+  Parameter               An input setting chosen `top_k = 4`
+                          before or during the    
+                          run                     
+
+  Metric                  A measured numeric      `keyword_recall = 0.74`
+                          result                  
+
+  Tag                     A searchable label or   `git_sha = 3fa9c1e`
+                          descriptive metadata    
+
+  Artifact                A file or directory     `prompts/`, `config.yaml`
+                          associated with the run 
+  -------------------------------------------------------------------------
+
+**Rule of thumb:**
+
+-   If you chose it as an input, log it as a **parameter**.
+-   If you measured it as a result, log it as a **metric**.
+-   If it is a label used to identify or filter a run, log it as a
+    **tag**.
+-   If it is a file or directory, log it as an **artifact**.
+
+Do not log a measured result as a parameter. Metrics can be charted and
+compared as numerical results; parameters describe the settings used.
+
+#### 4.4 Parameters
+
+Parameters represent the configuration used for a run.
+
+Examples:
+
+``` python
+top_k = 4
+chunk_size = 500
+prompt_version = "v2"
+temperature = 0.2
+```
+
+Parameters are generally logged once for a run. MLflow stores parameter
+values as text in its tracking metadata, even when the original values
+are numeric or boolean.
+
+#### 4.5 Metrics
+
+Metrics represent numerical measurements produced by a run.
+
+Examples:
+
+``` python
+keyword_recall = 0.74
+retrieval_hit_rate = 0.82
+latency_ms = 850
+```
+
+Metrics are used to evaluate and compare experiment outcomes. A metric
+can be logged repeatedly with a step value to record a sequence, such as
+training or evaluation progress over time.
+
+#### 4.6 Tags
+
+Tags are labels or descriptive metadata associated with an experiment or
+run. They help users identify, search, and filter runs.
+
+Examples:
+
+``` text
+git_sha = 3fa9c1e
+team = platform-ai
+purpose = prompt-evaluation
+```
+
+Tags can be edited later, unlike the usual one-time nature of run
+parameters.
+
+#### 4.7 Artifacts
+
+Artifacts are files or directories associated with a run.
+
+Example artifact structure:
+
+``` text
+run-artifacts/
+├── prompts/
+│   ├── system_prompt.txt
+│   └── answer_prompt.txt
+├── config.yaml
+├── requirements.txt
+└── evaluation_report.json
+```
+
+Artifacts preserve important inputs and outputs in file form. They are
+particularly important for reproducing LLM experiments because a prompt
+or configuration file can change the behaviour of an application.
+
+#### 4.8 Navigating the MLflow UI
+
+The bootcamp introduces four main UI areas:
+
+1.  **Experiments list:** Shows the experiments. Select an experiment to
+    inspect its runs.
+2.  **Runs table:** Displays one row per run. You can add parameter and
+    metric columns, sort by metrics, and filter by parameters or tags.
+3.  **Run page:** Shows the selected run's parameters, metrics, tags,
+    and Artifacts tab.
+4.  **Compare view:** Lets you select multiple runs and compare them.
+    Parallel-coordinate and scatter plots can help show how settings
+    relate to metric changes.
+
+### 5. Using the MLflow Tracking API
+
+#### 5.1 The basic four-call workflow
+
+The basic tracking workflow uses four key operations:
+
+1.  `mlflow.set_tracking_uri()` --- choose the tracking server.
+2.  `mlflow.set_experiment()` --- choose the experiment.
+3.  `mlflow.start_run()` --- begin a run.
+4.  Logging methods --- record parameters, metrics, tags, and artifacts.
+
+Example from the bootcamp:
+
+``` python
+import mlflow
+
+# 1. Tell the client where the tracking server is.
+mlflow.set_tracking_uri("http://localhost:5000")
+
+# 2. Choose the experiment that will contain this run.
+mlflow.set_experiment("hello-mlflow")
+
+# 3. Start a run and automatically end it when the block exits.
+with mlflow.start_run(run_name="first-run"):
+    # 4. Record the configuration.
+    mlflow.log_param("top_k", 4)
+
+    # Record a measured result.
+    mlflow.log_metric("hit_rate", 0.82)
+
+    # Record a text artifact.
+    mlflow.log_text(
+        "You are a helpful assistant.",
+        "prompt.txt"
+    )
+```
+
+The values above are illustrative examples. Run the code and refresh the
+MLflow UI to inspect the experiment and run.
+
+#### 5.2 Understanding the `with mlflow.start_run()` block
+
+`mlflow.start_run()` opens a run. Using it as a Python context manager
+ensures that the run is ended when execution leaves the block, including
+when an exception occurs.
+
+``` python
+with mlflow.start_run(run_name="experiment-1"):
+    mlflow.log_param("top_k", 4)
+    mlflow.log_metric("recall", 0.74)
+```
+
+All logging calls inside the block are associated with the active run.
+
+#### 5.3 Logging multiple parameters and metrics
+
+For a configuration containing several values, use `log_params()` and
+`log_metrics()`.
+
+``` python
+with mlflow.start_run(run_name="topk4-chunk500"):
+    mlflow.log_params({
+        "top_k": 4,
+        "chunk_size": 500,
+        "prompt_version": "v2"
+    })
+
+    mlflow.log_metrics({
+        "keyword_recall": 0.74,
+        "retrieval_hit_rate": 0.82,
+        "latency_ms": 850
+    })
+
+    mlflow.set_tag("git_sha", "3fa9c1e")
+```
+
+This records the input configuration, measured results, and a searchable
+Git identifier.
+
+#### 5.4 Logging artifacts
+
+Use artifact logging methods to upload files or directories associated
+with a run.
+
+``` python
+with mlflow.start_run(run_name="topk4-chunk500"):
+    mlflow.log_artifacts(
+        "prompts",
+        artifact_path="prompts"
+    )
+```
+
+Here:
+
+-   `prompts` is the local directory being logged.
+-   `artifact_path="prompts"` places the uploaded directory under the
+    `prompts` path in the run's artifact area.
+
+A single text value can also be logged directly as a text artifact:
+
+``` python
+mlflow.log_text(
+    "You are a helpful assistant.",
+    "prompt.txt"
+)
+```
+
+#### 5.5 Logging habits for reliable experiments
+
+Follow these practices:
+
+1.  Create one run for each configuration being evaluated.
+2.  Give each run a clear, descriptive name.
+3.  Log the Git commit identifier, such as `git_sha`.
+4.  Use metric steps when recording a metric over a sequence of
+    iterations.
+5.  Use nested runs when grouping a sweep or related sub-experiments.
+6.  Use automatic logging when it is appropriate, but review what is
+    being recorded. The bootcamp uses explicit logging so the team
+    controls which information is captured.
+
+### 6. What to Track in an LLM Application
+
+#### 6.1 LLM experiment tracking checklist
+
+A useful LLM experiment record should capture more than just the model
+name and final score.
+
+  -----------------------------------------------------------------------
+  Area                    What to record          Examples
+  ----------------------- ----------------------- -----------------------
+  Prompt                  Prompt version and      `prompt_version=v2`,
+                          prompt files            `prompts/`
+
+  Model                   Gateway alias and       `chat-default`,
+                          sampling settings       `temperature`
+
+  Retrieval               Chunking settings,      `chunk_size`, `top_k`
+                          `top_k`, embedding      
+                          model                   
+
+  Data                    Evaluation-set and      `eval_set=v1`
+                          document versions       
+
+  Code                    Git commit and          `git_sha`,
+                          dependency versions     `requirements.txt`
+
+  Results                 Quality, speed, and     `keyword_recall`,
+                          cost measurements       `latency_ms`, cost
+  -----------------------------------------------------------------------
+
+#### 6.2 Why log the gateway alias?
+
+Suppose an application requests the model through the gateway alias:
+
+``` text
+chat-default
+```
+
+The alias may be configured to point to a particular provider model
+today and a different model later. Logging only a vendor or model name
+may not accurately describe what the application requested at experiment
+time.
+
+Record the alias used by the application, along with any additional
+model identity information available and relevant to the experiment.
+
+This makes it easier to connect the experiment record to the
+configuration that the application actually used.
+
+#### 6.3 Example: complete RAG run record
+
+For a RAG evaluation, a run could record:
+
+``` python
+with mlflow.start_run(run_name="rag-topk4-chunk500-v2"):
+    # Input configuration
+    mlflow.log_params({
+        "top_k": 4,
+        "chunk_size": 500,
+        "prompt_version": "v2",
+        "embedding_model": "embedding-model-name",
+        "gateway_alias": "chat-default",
+        "temperature": 0.2,
+        "eval_set": "rag-eval-v1"
+    })
+
+    # Results measured by the evaluation job
+    mlflow.log_metrics({
+        "retrieval_hit_rate": 0.82,
+        "keyword_recall": 0.74,
+        "latency_ms": 850,
+        "cost_per_request": 0.003
+    })
+
+    # Run identification
+    mlflow.set_tags({
+        "git_sha": "3fa9c1e",
+        "purpose": "rag-retrieval-evaluation"
+    })
+
+    # Preserve the files needed to understand the run
+    mlflow.log_artifacts("prompts", artifact_path="prompts")
+    mlflow.log_artifact("config.yaml")
+    mlflow.log_artifact("requirements.txt")
+```
+
+The metric names and values here are examples. In a real evaluation,
+define each metric precisely and ensure that all compared runs use the
+same measurement method.
+
+### 7. Evaluating and Comparing Experiments
+
+#### 7.1 Example RAG evaluation metrics
+
+The bootcamp discusses two example quality metrics.
+
+**Retrieval hit rate**
+
+Retrieval hit rate is the share of evaluation questions for which the
+expected source document was retrieved.
+
+$$
+\text{Retrieval Hit Rate} =
+\frac{\text{Questions where expected source was retrieved}}
+{\text{Total evaluation questions}}
+$$
+
+For example, if the expected source document is retrieved for 82 out of
+100 questions:
+
+$$
+\text{Retrieval Hit Rate} = \frac{82}{100} = 0.82 = 82\%
+$$
+
+**Keyword recall**
+
+Keyword recall measures the average share of expected keywords found in
+the generated answer.
+
+A simplified per-answer calculation is:
+
+$$
+\text{Keyword Recall} =
+\frac{\text{Expected Keywords Found}}
+{\text{Total Expected Keywords}}
+$$
+
+For example, if an answer contains 8 of 10 expected keywords, its
+keyword recall is `0.80`. An evaluation system may average this value
+across the full evaluation set.
+
+#### 7.2 Combining metrics to select a candidate
+
+The bootcamp's teaching example uses a simple score:
+
+``` python
+score = retrieval_hit_rate + keyword_recall
+```
+
+A script can use this score to identify a candidate run.
+
+However, this is only a simplified lab selection method. Adding metrics
+assumes that the metrics are suitable to combine and have compatible
+interpretations. In a real system, define a deliberate selection rule,
+consider metric scales and trade-offs, and include latency, cost, and
+other quality or safety requirements where relevant.
+
+#### 7.3 Why a small evaluation set can mislead
+
+A small evaluation set produces noisy measurements. A small difference
+between two runs may be caused by evaluation variability rather than a
+genuine improvement.
+
+For example, a difference of `0.02` across only 20 questions is not
+automatically meaningful.
+
+To reduce the risk of choosing a false winner:
+
+-   Keep the evaluation set fixed when comparing configurations.
+-   Review more than one metric.
+-   Rerun the strongest candidates before promoting one.
+-   Investigate whether the improvement is consistent across questions.
+-   Include latency and cost, not just answer quality.
+
+The bootcamp's lab uses fake models to make results deterministic and
+demonstrate the workflow. Those results demonstrate experiment tracking;
+they should not be interpreted as evidence of real model-answer quality.
+
+#### 7.4 A disciplined run-comparison workflow
+
+``` mermaid
+flowchart TD
+    A[Create experiment] --> B[Run each configuration]
+    B --> C[Log params, metrics, tags and artifacts]
+    C --> D[Sort runs by primary metric]
+    D --> E[Filter to comparable configurations]
+    E --> F[Compare selected runs]
+    F --> G[Review quality, latency and cost]
+    G --> H[Select a promising candidate]
+    H --> I[Rerun candidate on fixed evaluation set]
+    I --> J{Passes acceptance criteria?}
+    J -- No --> B
+    J -- Yes --> K[Register candidate]
+```
+
+#### 7.5 How to compare runs in the UI
+
+1.  Open the relevant experiment.
+2.  Inspect the runs table.
+3.  Add useful parameter and metric columns.
+4.  Sort by the primary metric.
+5.  Filter runs to hold selected parameters constant.
+6.  Select multiple runs and open the Compare view.
+7.  Inspect parallel-coordinate and scatter plots.
+8.  Review other metrics such as latency and cost.
+9.  Rerun the selected candidate before treating it as the winner.
+
+#### 7.6 Common experiment-comparison mistakes
+
+  -----------------------------------------------------------------------
+  Mistake                 Why it is a problem     Better approach
+  ----------------------- ----------------------- -----------------------
+  Selecting the top row   A small score           Rerun promising
+  without checking noise  difference may not be   candidates and inspect
+                          reliable.               question-level
+                                                  behaviour.
+
+  Changing several        You cannot tell which   Change one factor at a
+  settings at once        change caused the       time when isolating its
+                          result.                 effect.
+
+  Repeatedly tuning to    The configuration may   Keep a separate
+  one evaluation set      overfit to that set.    evaluation strategy and
+                                                  periodically use unseen
+                                                  data.
+
+  Comparing only quality  A higher score may come Evaluate quality,
+                          with unacceptable       latency, and cost
+                          latency or cost.        together.
+
+  Using different         Results are not         Keep the evaluation set
+  evaluation data between directly comparable.    and evaluation
+  runs                                            procedure fixed.
+  -----------------------------------------------------------------------
+
+### 8. MLflow Model Registry
+
+#### 8.1 What is the Model Registry?
+
+The **Model Registry** is the MLflow component used to manage named
+models and their versions.
+
+It helps answer operational questions such as:
+
+-   Which version is currently live?
+-   Which experiment run produced this version?
+-   Which code and configuration were used?
+-   Who promoted the version and when?
+-   How can the application return to a previous version?
+
+A registered model has a name and can have multiple numbered versions.
+Each version can be associated with the run that produced it.
+
+#### 8.2 Registered model, version, and alias
+
+  -----------------------------------------------------------------------
+  Concept                 Meaning                 Example
+  ----------------------- ----------------------- -----------------------
+  Registered model        The named model entry   `llmops-rag-config`
+                          in the registry         
+
+  Model version           A numbered version of   Version `1`, `2`, or
+                          that registered model   `3`
+
+  Alias                   A movable name that     `champion`,
+                          points to a particular  `challenger`
+                          version                 
+  -----------------------------------------------------------------------
+
+Example:
+
+``` text
+Registered model: llmops-rag-config
+
+Version 1  <- run: topk2-chunk300
+Version 2  <- run: topk4-chunk500
+Version 3  <- run: topk6-chunk500
+
+Aliases:
+champion   -> Version 2
+challenger -> Version 3
+```
+
+The version number identifies a specific registered version. The alias
+identifies a role that can be moved from one version to another.
+
+#### 8.3 Aliases versus older model stages
+
+Older MLflow workflows used fixed model stages such as:
+
+-   `Staging`
+-   `Production`
+
+The bootcamp explains that recent MLflow versions deprecate this
+fixed-stage approach in favour of aliases that users define and move
+themselves.
+
+Examples:
+
+-   `champion` --- the version currently selected as the primary
+    candidate or production version.
+-   `challenger` --- a version being tested against the current
+    champion.
+
+An alias is not itself a model version. It is a reference that points to
+a version.
+
+### 9. Registering a Model
+
+#### 9.1 Register a model while logging it
+
+The bootcamp demonstrates packaging a RAG configuration as a PyFunc
+model and registering it:
+
+``` python
+mlflow.pyfunc.log_model(
+    artifact_path="rag_config",
+    python_model=RagConfigModel(),
+    registered_model_name="llmops-rag-config"
+)
+```
+
+Conceptually:
+
+1.  `RagConfigModel()` provides the Python model implementation.
+2.  `mlflow.pyfunc.log_model()` logs the model in MLflow's PyFunc
+    format.
+3.  `registered_model_name` associates the logged model with a named
+    registry entry.
+4.  MLflow creates a new model version for that registered model.
+
+The bootcamp uses a RAG configuration wrapped as a PyFunc model. In a
+later fine-tuning workflow, the registered artifact could instead
+represent a fine-tuned adapter.
+
+#### 9.2 Register an already logged model
+
+A model artifact from an existing run can also be registered:
+
+``` python
+mlflow.register_model(
+    "runs:/<run_id>/rag_config",
+    "llmops-rag-config"
+)
+```
+
+Replace `<run_id>` with the actual run ID and ensure that the artifact
+path exists in that run.
+
+#### 9.3 Set an alias
+
+Use `MlflowClient` to point an alias at a particular version:
+
+``` python
+from mlflow import MlflowClient
+
+client = MlflowClient()
+
+client.set_registered_model_alias(
+    "llmops-rag-config",
+    "champion",
+    2
+)
+```
+
+This example points the `champion` alias to version `2`.
+
+Each registration of a new version creates the next version number for
+that registered model.
+
+#### 9.4 MLflow API version considerations
+
+The bootcamp notes that its example uses `artifact_path` and that, in
+MLflow 3, `artifact_path` is deprecated in favour of the newer `name`
+argument for the relevant model-logging API.
+
+MLflow APIs evolve. Check the documentation for the version installed in
+your environment before copying model-logging code into a production
+project. The tracking and registry concepts remain the important ideas.
+
+### 10. Loading Models by Alias
+
+#### 10.1 Load using an alias
+
+An application can load the model associated with an alias:
+
+``` python
+model = mlflow.pyfunc.load_model(
+    "models:/llmops-rag-config@champion"
+)
+```
+
+The URI contains:
+
+-   `models:` --- indicates a Model Registry URI.
+-   `llmops-rag-config` --- the registered model name.
+-   `@champion` --- the alias whose target version should be loaded.
+
+#### 10.2 Load using a specific version
+
+When a specific version must be pinned, the URI can include the version
+number:
+
+``` python
+model = mlflow.pyfunc.load_model(
+    "models:/llmops-rag-config/2"
+)
+```
+
+This loads version `2` directly.
+
+#### 10.3 Why aliases are useful
+
+Suppose an application loads:
+
+``` text
+models:/llmops-rag-config@champion
+```
+
+Initially, `champion` points to version `2`. After version `3` has been
+evaluated and approved, the team can move `champion` to version `3`.
+
+The application continues to request `champion`; its code does not need
+to be edited just to change the selected registered version.
+
+``` mermaid
+flowchart LR
+    A[Application] --> B[champion alias]
+    B --> C[Version 2]
+
+    D[Promotion decision] --> E[Move champion alias]
+    E --> F[Version 3]
+    A -. same model URI .-> B
+```
+
+**Important:** Moving an alias changes which version the alias resolves
+to. It does not rewrite the application code or change the underlying
+contents of the registered versions.
+
+### 11. Promotion, Challenger Testing, and Rollback
+
+#### 11.1 From experiment to production
+
+The bootcamp presents a six-step process:
+
+1.  **Experiment:** Run the sweep and log every configuration.
+2.  **Pick:** Select a promising candidate run based on the evaluation
+    results.
+3.  **Register:** Create a registered model version from that run.
+4.  **Gate:** Rerun evaluation on a fixed set and verify that the
+    candidate meets acceptance thresholds.
+5.  **Challenger:** Point a `challenger` alias to the candidate and test
+    it.
+6.  **Promote:** Move the `champion` alias to the approved version.
+
+``` mermaid
+flowchart TD
+    A[Experiment and log runs] --> B[Select candidate run]
+    B --> C[Register model version]
+    C --> D[Run evaluation gate]
+    D --> E{Thresholds passed?}
+    E -- No --> F[Reject or investigate candidate]
+    F --> A
+    E -- Yes --> G[Point challenger alias to candidate]
+    G --> H[Test candidate]
+    H --> I{Approved?}
+    I -- No --> J[Keep current champion]
+    I -- Yes --> K[Move champion alias to candidate]
+```
+
+In a mature deployment, a CI pipeline can automate the evaluation gate.
+Promotion should depend on passing defined checks rather than an
+informal assumption that a candidate is good.
+
+#### 11.2 What does rollback mean?
+
+Rollback means moving the relevant alias back to a previously approved
+model version.
+
+For example:
+
+``` text
+Before rollback:
+champion -> Version 3
+
+After rollback:
+champion -> Version 2
+```
+
+The application continues loading the `champion` alias, but that alias
+now resolves to version `2`.
+
+This is useful when a newly promoted version causes problems such as:
+
+-   Lower answer quality.
+-   Higher latency.
+-   Higher cost.
+-   Unexpected application behaviour.
+
+#### 11.3 Why alias-based promotion is operationally useful
+
+Alias-based promotion separates the application's model reference from
+the specific version selected for use.
+
+The application can consistently request a logical role such as
+`champion`. The deployment or model-management process controls which
+registered version that role points to.
+
+This supports promotion and rollback without changing the model URI
+embedded in application code, provided the application is designed to
+resolve the alias at the appropriate time.
+
+### 12. Reproducibility
+
+#### 12.1 What does reproducibility mean?
+
+An experiment is reproducible when another team member can recover the
+relevant inputs, environment information, and evaluation procedure and
+rerun the experiment with an explainable result.
+
+Recording only the final metric is not enough. A result depends on the
+prompt, model configuration, retrieval configuration, data, code,
+dependencies, and evaluation procedure.
+
+#### 12.2 Reproducibility checklist
+
+For each important run, record:
+
+-   Prompt files and configuration files in Git and as MLflow artifacts.
+-   The Git commit identifier as a run tag.
+-   Dependency versions, for example through a `requirements.txt`
+    artifact.
+-   The fixed evaluation-set version.
+-   Temperature and other sampling settings.
+-   Retrieval settings such as chunk size and `top_k`.
+-   The model or gateway alias used.
+-   Relevant model and embedding identifiers.
+-   The evaluation metrics and the method used to calculate them.
+-   The tracking server location shared by the team.
+
+The practical test is:
+
+> Can another developer reproduce the result using the information in
+> MLflow and Git, without asking the original developer what they did?
+
+If the developer needs a conversation to discover an unrecorded setting,
+the experiment record is incomplete.
+
+#### 12.3 Example reproducibility record
+
+``` text
+Experiment: llmops-rag-prompt-retrieval
+Run: rag-topk4-chunk500-v2
+
+Parameters:
+  top_k: 4
+  chunk_size: 500
+  prompt_version: v2
+  gateway_alias: chat-default
+  temperature: 0.2
+  eval_set: rag-eval-v1
+
+Tags:
+  git_sha: 3fa9c1e
+
+Metrics:
+  retrieval_hit_rate: 0.82
+  keyword_recall: 0.74
+  latency_ms: 850
+
+Artifacts:
+  prompts/
+  config.yaml
+  requirements.txt
+  evaluation_report.json
+```
+
+This is an illustrative record. Real runs should use the actual values,
+exact dependency versions, and data/evaluation identifiers.
+
+### 13. Operating MLflow Responsibly
+
+#### 13.1 Keep the tracking service private
+
+An open-source MLflow server may not provide authentication by default
+in a given deployment configuration. Do not assume that the Web UI or
+API is protected.
+
+For a shared or production environment:
+
+-   Keep the service on a private network or behind an authenticated
+    access layer.
+-   Configure appropriate authorization and network restrictions.
+-   Check the security features and defaults of the MLflow version being
+    deployed.
+
+#### 13.2 Never log secrets
+
+Never store the following as parameters, tags, or artifacts:
+
+-   API keys.
+-   Access tokens.
+-   Passwords.
+-   Private credentials.
+-   `.env` files containing secrets.
+
+Use environment variables or an appropriate secrets-management system to
+supply credentials to applications.
+
+Example:
+
+``` python
+import os
+
+api_key = os.environ["LLM_API_KEY"]
+```
+
+Do not print the key or log its value in MLflow.
+
+#### 13.3 Consider sensitive data in prompts and outputs
+
+Prompts and model outputs saved as artifacts may contain customer text
+or other sensitive information.
+
+Before logging them, define:
+
+-   Which data may be stored.
+-   Whether sensitive values must be removed or masked.
+-   Who can access the tracking server and artifact store.
+-   How long the artifacts should be retained.
+-   Whether the evaluation data is permitted in the selected
+    environment.
+
+Do not assume that an artifact is safe merely because it is stored in
+MLflow.
+
+#### 13.4 Back up metadata and artifacts
+
+A complete backup strategy must account for both:
+
+1.  The backend database containing run metadata and registry
+    information.
+2.  The artifact store containing prompts, configurations, plots, and
+    model files.
+
+Backing up only the database may leave the team without the files needed
+to reproduce or load a run. Backing up only the artifacts may leave the
+team without the associated run and registry metadata.
+
+### 14. Hands-on Lab: Track and Compare Experiments
+
+#### 14.1 Lab objective
+
+The lab demonstrates how to:
+
+-   Start an MLflow server.
+-   Run a sweep that creates nine experiment runs.
+-   Inspect the runs in the Web UI.
+-   Compare the runs.
+-   Find the registered model.
+-   Set the `champion` alias.
+-   Load the model through that alias.
+
+#### 14.2 Step 1 --- Start the MLflow server
+
+``` bash
+docker compose \
+  -f mlflow/docker-compose.mlflow.yml \
+  up -d
+
+docker container ls
+```
+
+#### 14.3 Step 2 --- Install MLflow and configure the tracking URI
+
+``` bash
+pip install mlflow
+
+export MLFLOW_TRACKING_URI=http://localhost:5000
+```
+
+On Windows PowerShell:
+
+``` powershell
+$env:MLFLOW_TRACKING_URI = "http://localhost:5000"
+```
+
+#### 14.4 Step 3 --- Run the experiment sweep
+
+``` bash
+python mlflow/track_experiments.py
+```
+
+The lab script creates nine runs. Each run represents a configuration in
+the experiment sweep.
+
+#### 14.5 Step 4 --- Explore and compare
+
+Open:
+
+``` text
+http://localhost:5000
+```
+
+Then:
+
+1.  Open the experiment.
+2.  Add useful parameter and metric columns.
+3.  Open an individual run and inspect its artifacts.
+4.  Select the nine runs.
+5.  Open the Compare view.
+6.  Determine which parameter appears to have influenced the metric.
+
+The lab also asks you to identify the best run and understand how its
+configuration relates to the recorded result.
+
+#### 14.6 Step 5 --- Set the registered model alias
+
+The bootcamp demonstrates:
+
+``` python
+from mlflow import MlflowClient
+
+client = MlflowClient()
+
+client.set_registered_model_alias(
+    "llmops-rag-config",
+    "champion",
+    1
+)
+```
+
+Use a version number that actually exists in the Models tab. The lab
+script registers a model version at the end of the sweep, so verify the
+available version before setting the alias.
+
+#### 14.7 Step 6 --- Load the model by alias
+
+``` python
+import mlflow
+
+model = mlflow.pyfunc.load_model(
+    "models:/llmops-rag-config@champion"
+)
+```
+
+The application now loads whichever registered version the `champion`
+alias currently points to.
+
+#### 14.8 Stretch exercise
+
+Extend the sweep with a third parameter, such as:
+
+-   `temperature`, or
+-   `prompt_version`.
+
+Alternatively, log the gateway alias with each run. Compare the results
+and explain what changed.
+
+### 15. Troubleshooting Common MLflow Problems
+
+  -----------------------------------------------------------------------------
+  Symptom                 Likely cause            What to check
+  ----------------------- ----------------------- -----------------------------
+  Runs do not appear in   `MLFLOW_TRACKING_URI`   Run
+  the UI and a local      was not set in the      `echo $MLFLOW_TRACKING_URI`
+  `mlruns` folder appears terminal running the    and verify the URI.
+                          script                  
+
+  Connection refused on   Server is not running   Check `docker container ls`
+  port `5000`             or has not finished     and container logs.
+                          starting                
+
+  Permission denied when  Client is attempting to Review artifact serving and
+  logging to `/mlflow`    write to a server-side  storage configuration for the
+                          artifact path it cannot deployed MLflow setup.
+                          access                  
+
+  Model is registered,    Alias is missing or     Inspect the Models tab and
+  but the application     points to the wrong     verify the alias target.
+  does not load the       version                 
+  expected version                                
+
+  All nine lab runs look  The lab uses fake       This is expected in the
+  similar                 models whose offline    teaching lab; real models
+                          results vary little     behind the gateway can
+                                                  produce meaningful
+                                                  differences.
+
+  `pip install mlflow` is MLflow and its          Create a fresh virtual
+  slow or causes          dependencies may        environment and install the
+  dependency conflicts    conflict with packages  required packages there.
+                          in a shared Python      
+                          environment             
+  -----------------------------------------------------------------------------
+
+#### 15.1 Example: use a clean Python virtual environment
+
+``` bash
+python -m venv .venv
+
+# Linux/macOS
+source .venv/bin/activate
+
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+
+pip install mlflow
+```
+
+### 16. Interview Preparation --- Important Questions and Answers
+
+#### 16.1 What is MLflow?
+
+MLflow is an open-source platform for managing the machine-learning
+lifecycle. In experiment tracking, it records runs, parameters, metrics,
+tags, and artifacts so that experiments can be compared and reproduced.
+Its Model Registry manages named models, versions, and aliases,
+supporting controlled promotion and rollback.
+
+#### 16.2 What is the difference between an experiment and a run?
+
+An experiment is a named group of related runs investigating a
+particular question. A run is one execution within that experiment,
+representing one configuration and its results.
+
+For example, `llmops-rag-prompt-retrieval` can be an experiment, while
+`topk4-chunk500` is one run inside it.
+
+#### 16.3 What is the difference between a parameter and a metric?
+
+A parameter is an input setting selected for an experiment, such as
+`top_k=4` or `chunk_size=500`. A metric is a measured result, such as
+`keyword_recall=0.74` or `latency_ms=850`.
+
+In short, parameters describe what was used; metrics describe what was
+measured.
+
+#### 16.4 What is a tag in MLflow?
+
+A tag is descriptive metadata attached to an experiment or run. It helps
+identify, search, and filter runs. For example, `git_sha=3fa9c1e`
+records the Git commit associated with a run.
+
+#### 16.5 What is an artifact?
+
+An artifact is a file or directory associated with a run. Examples
+include prompt files, configuration files, plots, evaluation reports,
+dependency files, and model files.
+
+#### 16.6 Where does MLflow store run metadata and artifacts?
+
+MLflow uses a backend store for structured metadata such as parameters,
+metrics, tags, and registry information. It uses an artifact store for
+files such as prompts, configurations, plots, and models.
+
+For example, a deployment may use PostgreSQL for the backend store and
+S3 for artifacts.
+
+#### 16.7 Why should we log the Git commit and prompt files for every run?
+
+The Git commit identifies the code version used by the experiment.
+Prompt files preserve the exact prompt content. Together with
+configuration, dependency versions, and evaluation-data versions, they
+help another developer reproduce the run and understand why it produced
+a particular result.
+
+#### 16.8 Why is a fixed evaluation set important when comparing runs?
+
+If different runs use different evaluation questions or documents, their
+scores may not be directly comparable. Keeping the evaluation set fixed
+helps isolate the effect of configuration changes. A separate evaluation
+strategy is also needed to reduce the risk of overfitting to the same
+set.
+
+#### 16.9 Why should we not trust a small difference between two runs?
+
+A small evaluation set can produce noisy scores. A small difference may
+be caused by evaluation variability rather than a real improvement.
+Rerun the best candidates, inspect multiple metrics, and evaluate the
+result across a sufficiently representative set.
+
+#### 16.10 What is the Model Registry?
+
+The Model Registry is the MLflow component that manages named models and
+their versions. It links registered versions to the runs that produced
+them and supports aliases, descriptions, and tags. It helps teams
+identify, promote, and roll back model versions.
+
+#### 16.11 What is the difference between a model version and an alias?
+
+A model version is a specific numbered version, such as version `2`. An
+alias is a movable name, such as `champion`, that points to a version.
+The team can move the alias to a different version without changing the
+alias-based model URI in the application.
+
+#### 16.12 Why use an alias such as `champion` instead of hard-coding a version?
+
+An alias decouples application code from the exact version selected for
+use. The application can load `models:/llmops-rag-config@champion`,
+while the deployment process moves `champion` to a newly approved
+version or back to a previous one.
+
+#### 16.13 How do you roll back a model in MLflow?
+
+Move the alias used by the application, such as `champion`, from the
+problematic version back to a previously approved version. The
+application continues to request the same alias, but the alias resolves
+to the previous version.
+
+#### 16.14 How would you track a RAG experiment in MLflow?
+
+I would create an experiment for the RAG evaluation and create one run
+per configuration. I would log retrieval settings such as `top_k` and
+chunk size, prompt version, embedding model, gateway alias, and sampling
+settings as parameters. I would log retrieval and answer-quality scores,
+latency, and cost as metrics. I would tag the run with the Git commit
+and evaluation-set version, and upload prompts, configuration,
+dependency files, and evaluation reports as artifacts. I would then
+compare runs using the same evaluation set and rerun the best candidate
+before registering it.
+
+#### 16.15 How would you promote a new model version safely?
+
+I would select a promising run, register its model artifact as a new
+version, and run a fixed evaluation gate against defined thresholds. I
+would point a `challenger` alias to the candidate and test it. Once it
+passes the required checks and is approved, I would move the `champion`
+alias to the new version. If the new version causes issues, I would move
+`champion` back to the previous approved version.
+
+#### 16.16 What should not be logged in MLflow?
+
+API keys, access tokens, passwords, and other secrets should never be
+logged as parameters, tags, or artifacts. Customer text and model
+outputs may also contain sensitive data, so teams must define what can
+be logged and control access to the tracking server and artifact store.
+
+### 17. Key Takeaways
+
+1.  **Track every run:** Use a shared tracking server so experiment
+    information does not live only on one developer's laptop.
+2.  **Record what is needed for reproduction:** Preserve prompts,
+    configuration, Git commit, dependency versions, evaluation-data
+    version, and sampling settings.
+3.  **Separate metadata from files:** Store structured run metadata in
+    the backend store and file-based content in the artifact store.
+4.  **Compare experiments carefully:** Keep the evaluation set fixed,
+    avoid changing multiple variables when isolating an effect, inspect
+    multiple metrics, and rerun the best candidate.
+5.  **Register what you promote:** Registered model versions should link
+    back to the run that produced them.
+6.  **Use aliases for deployment roles:** An alias such as `champion`
+    identifies the selected version without hard-coding its version
+    number into application code.
+7.  **Promote and roll back by moving aliases:** This allows the
+    application to keep using the same alias-based URI.
+8.  **Protect tracking data:** Keep the service private, never log
+    secrets, consider sensitive prompt/output content, and back up both
+    metadata and artifacts.
+
+### 18. Quick Revision Sheet
+
+  -----------------------------------------------------------------------
+  Term                                One-line explanation
+  ----------------------------------- -----------------------------------
+  MLflow                              Open-source platform for experiment
+                                      tracking and model lifecycle
+                                      management.
+
+  Tracking Server                     Central service that receives and
+                                      serves MLflow tracking information.
+
+  Experiment                          Named group of related runs.
+
+  Run                                 One execution with one
+                                      configuration and its recorded
+                                      results.
+
+  Parameter                           Input setting selected for a run.
+
+  Metric                              Numeric result measured during or
+                                      after a run.
+
+  Tag                                 Descriptive label or metadata used
+                                      to identify/filter runs.
+
+  Artifact                            File or directory associated with a
+                                      run.
+
+  Backend store                       Database or tracking store for
+                                      structured metadata.
+
+  Artifact store                      Filesystem or object store for run
+                                      files and model artifacts.
+
+  Model Registry                      Component for managing named models
+                                      and versions.
+
+  Model version                       Numbered registered version of a
+                                      model.
+
+  Alias                               Movable name pointing to a
+                                      registered model version.
+
+  `champion`                          Example alias for the currently
+                                      selected version.
+
+  `challenger`                        Example alias for a candidate being
+                                      evaluated.
+
+  Reproducibility                     Ability to recover the inputs and
+                                      environment needed to rerun an
+                                      experiment.
+
+  Rollback                            Move the application-facing alias
+                                      back to a previous version.
+  -----------------------------------------------------------------------
+
+### 19. Day 6 Wrap-up and Preparation for Day 7
+
+Before moving to Day 7:
+
+-   Finish the experiment-tracking lab.
+-   Record the best run and the registered model version.
+-   Commit source code to Git.
+-   Do not commit generated `mlruns` data or the MLflow database file to
+    the source repository.
+-   Create Colab or Kaggle and Hugging Face accounts for the upcoming
+    fine-tuning exercises.
+-   Keep every token in an environment variable or an appropriate
+    secrets manager; never commit tokens to Git.
+
+**Coming up in Day 7 --- Fine-Tuning Operations:**
+
+-   When to fine-tune and when not to fine-tune.
+-   LoRA and QLoRA using PEFT and TRL.
+-   Datasets, checkpoints, and adapters.
+-   Tracking a fine-tuning run in MLflow.
+
+The next lab will fine-tune a small model on Colab or Kaggle and track
+the training run in MLflow.
