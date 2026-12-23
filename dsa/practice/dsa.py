@@ -192,5 +192,24 @@ def two_sum(nums, target):
 
 nums = [0,3,4,5,6]
 target = 7
-print(two_sum(nums, target))
+# print(two_sum(nums, target))
 # {'7':0, '4':1, '3'}
+
+# You are given an array of strings strs. Return the longest common prefix of all the strings.
+# Input: strs = ["bat","bag","bank","band"]
+# Output: "ba"
+# Time   O(N × M)	Compare characters across all strings
+# Auxiliary Space	O(1)	Only a few variables are maintained
+def longest_common_prefix(strs):
+    prefix = strs[0]
+    for i in range(1, len(strs)):
+        j = 0
+        while j < min(len(prefix), len(strs[i])):
+            if prefix[j] != strs[i][j]:
+                break
+            j += 1
+        prefix = prefix[:j]
+    return prefix
+
+strs = ["bant","bang","bank","band"]
+print(longest_common_prefix(strs))
