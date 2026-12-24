@@ -5,6 +5,7 @@
 2. [Docker 1](#2-docker-1)
 3. [LiteLLM Fateway](#3-litellm-gateway)
 4. [MLflow](#4-mlflow)
+5. [Fine-Tuning Operations](#5-fine-tuning-operations)
 ---
 
 ## 1. LLMOps Foundations & Environment Setup
@@ -5178,11 +5179,9 @@ For each important run, record:
 
 The practical test is:
 
-> Can another developer reproduce the result using the information in
-> MLflow and Git, without asking the original developer what they did?
+> Can another developer reproduce the result using the information in MLflow and Git, without asking the original developer what they did?
 
-If the developer needs a conversation to discover an unrecorded setting,
-the experiment record is incomplete.
+If the developer needs a conversation to discover an unrecorded setting, the experiment record is incomplete.
 
 #### 12.3 Example reproducibility record
 
@@ -5213,24 +5212,19 @@ Artifacts:
   evaluation_report.json
 ```
 
-This is an illustrative record. Real runs should use the actual values,
-exact dependency versions, and data/evaluation identifiers.
+This is an illustrative record. Real runs should use the actual values, exact dependency versions, and data/evaluation identifiers.
 
 ### 13. Operating MLflow Responsibly
 
 #### 13.1 Keep the tracking service private
 
-An open-source MLflow server may not provide authentication by default
-in a given deployment configuration. Do not assume that the Web UI or
-API is protected.
+An open-source MLflow server may not provide authentication by default in a given deployment configuration. Do not assume that the Web UI or API is protected.
 
 For a shared or production environment:
 
--   Keep the service on a private network or behind an authenticated
-    access layer.
+-   Keep the service on a private network or behind an authenticated access layer.
 -   Configure appropriate authorization and network restrictions.
--   Check the security features and defaults of the MLflow version being
-    deployed.
+-   Check the security features and defaults of the MLflow version being deployed.
 
 #### 13.2 Never log secrets
 
@@ -5242,8 +5236,7 @@ Never store the following as parameters, tags, or artifacts:
 -   Private credentials.
 -   `.env` files containing secrets.
 
-Use environment variables or an appropriate secrets-management system to
-supply credentials to applications.
+Use environment variables or an appropriate secrets-management system to supply credentials to applications.
 
 Example:
 
@@ -5257,8 +5250,7 @@ Do not print the key or log its value in MLflow.
 
 #### 13.3 Consider sensitive data in prompts and outputs
 
-Prompts and model outputs saved as artifacts may contain customer text
-or other sensitive information.
+Prompts and model outputs saved as artifacts may contain customer text or other sensitive information.
 
 Before logging them, define:
 
@@ -5266,24 +5258,18 @@ Before logging them, define:
 -   Whether sensitive values must be removed or masked.
 -   Who can access the tracking server and artifact store.
 -   How long the artifacts should be retained.
--   Whether the evaluation data is permitted in the selected
-    environment.
+-   Whether the evaluation data is permitted in the selected environment.
 
-Do not assume that an artifact is safe merely because it is stored in
-MLflow.
+Do not assume that an artifact is safe merely because it is stored in MLflow.
 
 #### 13.4 Back up metadata and artifacts
 
 A complete backup strategy must account for both:
 
-1.  The backend database containing run metadata and registry
-    information.
-2.  The artifact store containing prompts, configurations, plots, and
-    model files.
+1.  The backend database containing run metadata and registry information.
+2.  The artifact store containing prompts, configurations, plots, and model files.
 
-Backing up only the database may leave the team without the files needed
-to reproduce or load a run. Backing up only the artifacts may leave the
-team without the associated run and registry metadata.
+Backing up only the database may leave the team without the files needed to reproduce or load a run. Backing up only the artifacts may leave the team without the associated run and registry metadata.
 
 ### 14. Hands-on Lab: Track and Compare Experiments
 
@@ -5678,3 +5664,2012 @@ Before moving to Day 7:
 
 The next lab will fine-tune a small model on Colab or Kaggle and track
 the training run in MLflow.
+
+## Fine-Tuning Operations --- LoRA, QLoRA, PEFT, and Reproducible Training
+
+### 1. Introduction to Fine-Tuning Operations
+
+#### 1.1 What is fine-tuning?
+
+Fine-tuning is the process of continuing the training of a pre-trained language model on task-specific dataset. It adjusts model parameters so that the model becomes more consistent at a particular behaviour, style, output format, or narrow task.
+
+For example, a general-purpose model may understand natural language but may not consistently return valid JSON, follow a company's support-response style, classify a narrow set of incidents, or generate
+correctly structured tool calls.
+
+**Core idea:** Fine-tuning changes how a model behaves. It is not the preferred mechanism for supplying fresh facts that change frequently.
+
+#### 1.2 How Day 7 connects to Day 6
+
+Day 6 introduced MLflow for tracking experiments, comparing runs, and
+registering model versions. Day 7 uses that foundation to manage
+fine-tuning experiments.
+
+  -----------------------------------------------------------------------
+  Day 6 --- MLflow                    Day 7 --- Fine-tuning operations
+  ----------------------------------- -----------------------------------
+  Track prompt and retrieval          Track training configurations and
+  configurations.                     model behaviour.
+
+  Log parameters, metrics, tags, and  Log learning rate, rank, loss
+  artifacts.                          curves, dataset version, and
+                                      adapter files.
+
+  Compare experiment runs.            Compare training runs and evaluate
+                                      adapters.
+
+  Register a model version and assign Register an adapter version and
+  an alias.                           assign a candidate alias.
+
+  Support reproducibility.            Preserve data, base model, code,
+                                      and training configuration.
+  -----------------------------------------------------------------------
+
+The goal is to train a small adapter, evaluate it fairly, track it in
+MLflow, and hand it off for serving.
+
+#### 1.3 Fine-tuning is not the first solution
+
+Before training a model, determine what is actually causing the problem. Fine-tuning is more expensive than changing a prompt or improving retrieval.
+
+The recommended order is:
+
+1.  Prompt engineering.
+2.  Retrieval-Augmented Generation (RAG).
+3.  Fine-tuning.
+4.  Pretraining a model from scratch.
+
+``` mermaid
+flowchart TD
+    A[Model gives unsatisfactory answers] --> B{Unclear instructions or format?}
+    B -- Yes --> C[Improve prompt and examples]
+    B -- No --> D{Missing or changing facts?}
+    D -- Yes --> E[Improve RAG and retrieval]
+    D -- No --> F{Repeated behaviour or task consistency?}
+    F -- Yes --> G{Enough clean examples and evaluation?}
+    G -- Yes --> H[Fine-tune the model]
+    G -- No --> I[Collect and review training data]
+    F -- No --> J[Investigate another system bottleneck]
+```
+
+Effort, data, compute, and cost generally increase as we move from prompting to RAG, fine-tuning, and pretraining.
+
+### 2. When to Fine-Tune and When Not To
+
+#### 2.1 When fine-tuning helps
+
+Fine-tuning is useful when the desired improvement concerns consistent model behaviour rather than access to changing information.
+
+Common use cases include:
+
+1.  **Consistent style and tone:** The model must follow a specific communication style.
+2.  **Structured output:** The model must reliably produce a particular structure or output schema.
+3.  **Narrow domain behaviour:** The model must follow a specialised workflow that prompts alone cannot teach reliably.
+4.  **Tool-call behaviour:** The model must consistently produce structured tool-call arguments.
+5.  **Smaller specialised models:** A smaller model may be adapted to perform one narrow task well, potentially reducing inference cost and latency.
+6.  **Prompt reduction:** A behaviour repeatedly described through very long prompt may sometimes be learned through fine-tuning, allowing a shorter runtime prompt.
+
+Fine-tuning does not guarantee these outcomes. Each use case needs representative data and measurable evaluation.
+
+#### 2.2 When fine-tuning is the wrong tool
+
+Avoid fine-tuning when:
+
+-   The model needs fresh or frequently changing facts. Use RAG or another reliable data source.
+-   There is little or no high-quality training data.
+-   There is no clear evaluation method to determine whether training helped.
+-   A prompt improvement has not been tried.
+-   The base model is expected to change soon and the team cannot afford to retrain and re-evaluate.
+-   The problem is caused by an incorrect API integration, retrieval pipeline, or application bug rather than model behaviour.
+
+**Important distinction:** Fine-tuning on a snapshot of facts does not make those facts continuously up to date. Updating factual knowledge through training can become expensive and difficult to maintain.
+
+#### 2.3 Diagnose the symptom before choosing the solution
+
+  -----------------------------------------------------------------------
+  Symptom                 Try first               Fine-tune when
+  ----------------------- ----------------------- -----------------------
+  Wrong or outdated facts RAG and better          Usually not for facts;
+                          retrieval               they can become stale.
+
+  Wrong format or         Clear prompt, examples, Output remains
+  structure               structured-output       inconsistent at scale.
+                          constraints             
+
+  Off tone or style       Few-shot examples in    Style still drifts or
+                          the prompt              the prompt becomes too
+                                                  long.
+
+  Too slow or too costly  Smaller model, caching, A small tuned model can
+                          shorter prompt          match the larger model
+                                                  on the target task.
+
+  Weak on a narrow task   Better prompt and       Enough good examples
+                          retrieval               exist and success can
+                                                  be measured.
+  -----------------------------------------------------------------------
+
+#### 2.4 Example: RAG versus fine-tuning
+
+Imagine an internal IT assistant that answers questions about Kubernetes deployment procedures.
+
+**Problem A --- outdated deployment instructions**
+
+The assistant retrieves an old Kubernetes deployment guide.
+
+-   Root cause: The knowledge source or retrieval pipeline is outdated.
+-   Correct solution: Update source documents, re-index them, and improve retrieval.
+-   Fine-tuning: Not the first solution because training does not automatically keep deployment facts current.
+
+**Problem B --- inconsistent incident summaries**
+
+The assistant retrieves the correct incident details but produces summaries in different formats.
+
+-   Root cause: The model does not consistently follow the required response structure.
+-   First solution: Improve the prompt and provide examples.
+-   Fine-tuning: Consider it if behaviour remains inconsistent and enough reviewed examples exist.
+
+### 3. Full Fine-Tuning versus Parameter-Efficient Fine-Tuning
+
+#### 3.1 Full fine-tuning
+
+In full fine-tuning, the training process updates all or most of the model's trainable weights using the task-specific dataset.
+
+It requires substantial GPU memory because training may need to hold:
+
+-   Model weights.
+-   Gradients.
+-   Optimizer states.
+-   Intermediate activations.
+
+The result is a complete updated model checkpoint, which can be large. Full fine-tuning is more suitable when the team has sufficient data, compute resources, and a strong reason to update the entire model.
+
+#### 3.2 Parameter-Efficient Fine-Tuning (PEFT)
+
+Parameter-Efficient Fine-Tuning (PEFT) is a family of techniques that
+adapts a large pre-trained model by training only a relatively small
+number of additional or selected parameters.
+
+The base model is generally frozen, while a small trainable component
+learns the task-specific update.
+
+Benefits include:
+
+-   Fewer trainable parameters.
+-   Lower GPU memory requirements than full fine-tuning.
+-   Smaller adapter files.
+-   Multiple task-specific adapters can share one base model.
+-   Less expensive experimentation on suitable hardware.
+
+LoRA is one of the most widely used PEFT techniques.
+
+#### 3.3 Full fine-tuning versus PEFT
+
+  -----------------------------------------------------------------------
+  Aspect                  Full fine-tuning        PEFT with LoRA
+  ----------------------- ----------------------- -----------------------
+  Trainable weights       Most or all base-model  Small adapter
+                          weights                 parameters
+
+  Base model              Updated                 Usually frozen
+
+  GPU memory              Higher                  Lower
+
+  Output                  Complete fine-tuned     Small adapter plus base
+                          model                   model
+
+  Storage                 Large model checkpoint  Small adapter file
+
+  Multiple tasks          Often requires separate Multiple adapters can
+                          model copies            share one base
+
+  Typical use             Large-scale adaptation  Cost-efficient task
+                          with sufficient         adaptation
+                          resources               
+  -----------------------------------------------------------------------
+
+``` mermaid
+flowchart TB
+    subgraph FULL["Full fine-tuning"]
+        A[Pre-trained model] --> B[Update all model weights]
+        B --> C[Complete fine-tuned model]
+    end
+    subgraph PEFT["Parameter-efficient fine-tuning"]
+        D[Pre-trained base model] --> E[Freeze base weights]
+        F[Small trainable adapter] --> G[Learn task-specific update]
+        E --> H[Base model plus adapter]
+        G --> H
+    end
+```
+
+### 4. LoRA --- Low-Rank Adaptation
+
+#### 4.1 What is LoRA?
+
+LoRA stands for **Low-Rank Adaptation**. It adapts a pre-trained model
+by learning a small low-rank weight update instead of updating the full
+original weight matrix.
+
+The original model weights remain frozen. Training updates only the
+smaller matrices that represent the adaptation.
+
+#### 4.2 Basic idea behind LoRA
+
+Suppose a neural-network layer has an original weight matrix (W).
+
+In full fine-tuning, training directly updates (W):
+
+\[ W\_{`\text{new}`{=tex}} = W + `\Delta `{=tex}W \]
+
+LoRA keeps (W) frozen and represents the weight update using two smaller
+matrices:
+
+\[ `\Delta `{=tex}W = BA \]
+
+Therefore:
+
+\[ W\_{`\text{effective}`{=tex}} = W + BA \]
+
+The base matrix (W) is not trained. Only matrices (A) and (B) are
+trained.
+
+``` mermaid
+flowchart TD
+    X[Input] --> BASE[Original weight matrix W]
+    X --> LORA[Low-rank adapter path]
+    BASE --> ADD[Add both outputs]
+    LORA --> ADD
+    ADD --> Y[Output]
+    subgraph ADAPTER["Trainable LoRA adapter"]
+        A[Matrix A: r x d] --> B[Matrix B: d x r]
+    end
+```
+
+The original layer output and the adapter's update are combined before
+producing the layer output.
+
+#### 4.3 Understanding the rank
+
+The rank (r) controls the size and capacity of the LoRA update.
+
+For an original matrix with dimensions (d `\times `{=tex}d):
+
+-   Full update: (d `\times `{=tex}d) trainable values.
+-   LoRA matrix A: (r `\times `{=tex}d).
+-   LoRA matrix B: (d `\times `{=tex}r).
+-   Total LoRA parameters: (2dr).
+
+For example, if (d=256) and (r=16):
+
+\[ `\text{Full update parameters}`{=tex} = 256 `\times 256`{=tex} =
+65,536 \]
+
+\[ `\text{LoRA parameters}`{=tex} = (16 `\times 256`{=tex}) + (256
+`\times 16`{=tex}) = 8,192 \]
+
+In this simplified example, LoRA trains 8,192 parameters instead of
+65,536 for that matrix update. The reduction depends on matrix
+dimensions and rank.
+
+#### 4.4 LoRA parameters
+
+  -----------------------------------------------------------------------
+  Setting                 Meaning                 Bootcamp example
+  ----------------------- ----------------------- -----------------------
+  `r`                     Rank; controls capacity `16`
+                          and size of the         
+                          low-rank update         
+
+  `lora_alpha`            Scaling factor          `32`
+                          controlling strength of 
+                          adapter update          
+
+  `lora_dropout`          Dropout applied to      `0.05`
+                          adapter path as         
+                          regularisation          
+
+  `target_modules`        Model layers where      `q_proj`, `k_proj`,
+                          adapters are inserted   `v_proj`, `o_proj`
+
+  `task_type`             Type of model task      `CAUSAL_LM`
+  -----------------------------------------------------------------------
+
+A common LoRA scaling convention is:
+
+\[ `\text{Scaling}`{=tex} = `\frac{\alpha}{r}`{=tex} \]
+
+Some LoRA implementations also support variants such as rank-stabilised
+LoRA, which use a different scaling rule. Exact behaviour depends on the
+implementation.
+
+#### 4.5 Understanding `target_modules`
+
+Transformer attention layers commonly contain projection matrices:
+
+-   `q_proj`: Query projection.
+-   `k_proj`: Key projection.
+-   `v_proj`: Value projection.
+-   `o_proj`: Output projection.
+
+Applying LoRA to these modules allows training to learn task-specific
+changes in attention behaviour without updating the full base-model
+matrices.
+
+Exact module names vary by model architecture. Inspect the selected
+model's module names before configuring `target_modules`.
+
+#### 4.6 Example LoRA configuration
+
+``` python
+from peft import LoraConfig
+
+peft_config = LoraConfig(
+    r=16,
+    lora_alpha=32,
+    lora_dropout=0.05,
+    task_type="CAUSAL_LM",
+    target_modules=[
+        "q_proj",
+        "k_proj",
+        "v_proj",
+        "o_proj"
+    ]
+)
+```
+
+Start with a modest rank, commonly 8 or 16 for an initial experiment.
+Increase it only when evaluation indicates insufficient capacity. A
+larger rank is not automatically better and should be tracked as a
+separate experiment.
+
+### 5. QLoRA --- Quantized LoRA
+
+#### 5.1 What is QLoRA?
+
+QLoRA stands for **Quantized Low-Rank Adaptation**. It combines LoRA
+with quantization. The frozen base model is loaded in a low-bit
+representation, commonly 4-bit, and LoRA adapters are trained on top of
+it.
+
+The base model is compressed to reduce memory usage. Adapter parameters
+and training computations use supported higher-precision representations
+as configured by the training stack.
+
+**Core idea:** LoRA reduces the number of trainable parameters; QLoRA
+additionally reduces the memory needed to hold the frozen base model.
+
+#### 5.2 What is quantization?
+
+Quantization represents model weights using fewer bits than their
+original precision.
+
+  Data type       Bits per value   Approximate bytes per value
+  ------------- ---------------- -----------------------------
+  FP32                        32                             4
+  FP16 / BF16                 16                             2
+  INT8                         8                             1
+  4-bit                        4                           0.5
+
+For a simple theoretical estimate, a model with 2 billion parameters
+requires approximately:
+
+\[ 2B `\times 4`{=tex} `\text{ bytes}`{=tex} = 8 `\text{ GB}`{=tex} \]
+
+when weights are stored in FP32.
+
+At 4-bit:
+
+\[ 2B `\times 0.5`{=tex} `\text{ bytes}`{=tex} = 1 `\text{ GB}`{=tex} \]
+
+This is only a rough weight-storage estimate. Actual GPU memory usage is
+higher because of quantization metadata, activations, temporary buffers,
+adapters, and other training overhead.
+
+#### 5.3 How QLoRA works
+
+1.  Load the pre-trained base model in 4-bit quantized form.
+2.  Keep the quantized base weights frozen.
+3.  Add LoRA adapter modules.
+4.  Train only the adapter parameters.
+5.  Save the trained adapter.
+
+``` mermaid
+flowchart TD
+    A[Pre-trained base model] --> B[Load in 4-bit NF4]
+    B --> C[Freeze quantized base weights]
+    C --> D[Attach LoRA adapters]
+    D --> E[Train adapter parameters]
+    E --> F[Save small adapter]
+    F --> G[Evaluate and register]
+```
+
+#### 5.4 NF4 and double quantization
+
+The bootcamp uses NormalFloat 4 (NF4), a 4-bit data type designed for
+quantizing normally distributed model weights.
+
+QLoRA implementations may also use double quantization to reduce memory
+overhead associated with quantization constants.
+
+``` python
+from transformers import BitsAndBytesConfig
+
+bnb_config = BitsAndBytesConfig(
+    load_in_4bit=True,
+    bnb_4bit_quant_type="nf4",
+    bnb_4bit_use_double_quant=True
+)
+```
+
+Supported options depend on the installed Transformers and bitsandbytes
+versions.
+
+#### 5.5 LoRA versus QLoRA
+
+  -----------------------------------------------------------------------
+  Aspect                  LoRA                    QLoRA
+  ----------------------- ----------------------- -----------------------
+  Base-model              Commonly FP16/BF16      Commonly 4-bit
+  representation                                  quantized
+
+  Base model trainable?   No                      No
+
+  Adapter trainable?      Yes                     Yes
+
+  GPU memory              Lower than full         Usually lower than LoRA
+                          fine-tuning             
+
+  Training speed          Often faster            May be somewhat slower
+                                                  due to quantization
+                                                  overhead
+
+  Hardware                Depends on model and    bitsandbytes commonly
+                          precision               requires supported
+                                                  NVIDIA CUDA/Linux setup
+
+  Output                  Adapter                 Adapter
+  -----------------------------------------------------------------------
+
+QLoRA is useful when the GPU cannot comfortably hold the base model in a
+higher-precision representation. It does not remove all hardware or
+memory requirements.
+
+### 6. The Fine-Tuning Technology Stack
+
+#### 6.1 Libraries used in the workflow
+
+  -----------------------------------------------------------------------
+  Library                             Responsibility
+  ----------------------------------- -----------------------------------
+  Transformers                        Loads the pre-trained model and
+                                      tokenizer.
+
+  PEFT                                Provides LoRA and other
+                                      parameter-efficient adaptation
+                                      techniques.
+
+  TRL                                 Provides supervised fine-tuning
+                                      utilities such as `SFTTrainer`.
+
+  Datasets                            Loads, processes, and splits
+                                      training datasets.
+
+  Accelerate                          Helps with device placement and
+                                      mixed-precision training.
+
+  bitsandbytes                        Provides low-bit quantization
+                                      support, including 4-bit loading
+                                      for QLoRA.
+
+  MLflow                              Tracks the training run,
+                                      parameters, metrics, and artifacts.
+  -----------------------------------------------------------------------
+
+#### 6.2 Role of each library in the pipeline
+
+``` mermaid
+flowchart TD
+    A[JSONL training data] --> B[Datasets]
+    C[Base model and tokenizer] --> D[Transformers]
+    B --> E[TRL SFTTrainer]
+    D --> E
+    F[PEFT LoRA configuration] --> E
+    G[bitsandbytes 4-bit config] --> D
+    H[Accelerate] --> E
+    E --> I[Training and evaluation]
+    I --> J[Adapter files]
+    I --> K[MLflow tracking]
+```
+
+#### 6.3 Choosing a base model
+
+The base model is the pre-trained model to which the adapter will be
+attached.
+
+The bootcamp lab uses:
+
+``` text
+Qwen/Qwen2.5-0.5B-Instruct
+```
+
+It is a small instruction-tuned model suitable for demonstrating the
+workflow on a limited GPU.
+
+Before choosing a base model, check:
+
+1.  **Size:** Can it fit within available GPU memory with the selected
+    precision?
+2.  **Instruction tuning:** Is it already trained to follow instructions
+    or chat messages?
+3.  **License:** Does the license permit the intended use?
+4.  **Architecture:** Is it compatible with the selected training and
+    serving libraries?
+5.  **Serving compatibility:** Can the intended serving engine load it?
+    The bootcamp checks vLLM compatibility in Day 8.
+6.  **Tokenizer and chat template:** Can the same tokenizer and template
+    be used consistently in training and serving?
+
+Record the model name and exact revision with the training run.
+
+### 7. Training Data Preparation
+
+#### 7.1 Why data quality matters
+
+Training data is the most important input to fine-tuning. Every example
+teaches the model a desired pattern of behaviour. If examples are
+inconsistent, incorrect, duplicated, or poorly formatted, the model may
+learn those defects.
+
+Before training:
+
+-   Remove duplicate examples.
+-   Correct incorrect answers.
+-   Use consistent formatting.
+-   Remove secrets and personal information that should not enter
+    training.
+-   Verify permission to use the data for training.
+-   Review a sample of examples manually.
+-   Confirm that examples represent the intended real-world task.
+
+A smaller dataset of carefully reviewed examples can be more useful than
+a much larger noisy dataset.
+
+#### 7.2 Training data in JSONL chat format
+
+JSONL means **JSON Lines**: each line is one independent valid JSON
+object.
+
+Example:
+
+``` json
+{"messages":[
+  {"role":"system","content":"You are a careful assistant."},
+  {"role":"user","content":"What does a gateway do?"},
+  {"role":"assistant","content":"It provides a common entry point for accessing models."}
+]}
+```
+
+The example contains:
+
+-   `system`: Defines the assistant's behaviour.
+-   `user`: Contains the input or question.
+-   `assistant`: Contains the desired response.
+
+A real JSONL file contains one complete JSON object per line:
+
+``` jsonl
+{"messages":[{"role":"system","content":"You are a careful assistant."},{"role":"user","content":"What does a gateway do?"},{"role":"assistant","content":"It provides a common entry point for accessing models."}]}
+{"messages":[{"role":"system","content":"You are a careful assistant."},{"role":"user","content":"What is RAG?"},{"role":"assistant","content":"RAG retrieves relevant external context and supplies it to a language model."}]}
+```
+
+The training library applies the model's chat template to convert
+structured messages into the token sequence expected by the model.
+
+#### 7.3 Dataset preparation workflow
+
+The bootcamp's `prepare_dataset.py` script performs these steps:
+
+1.  Reads `eval/golden_dataset.json`.
+2.  Wraps each question and reference answer as chat messages.
+3.  Shuffles examples using a fixed random seed of `42`.
+4.  Splits the dataset into 80% training and 20% evaluation data.
+5.  Writes `train.jsonl` and `eval.jsonl`.
+
+``` mermaid
+flowchart TD
+    A[golden_dataset.json] --> B[Convert questions and references to chat messages]
+    B --> C[Shuffle with fixed seed 42]
+    C --> D[80 percent training split]
+    C --> E[20 percent evaluation split]
+    D --> F[train.jsonl]
+    E --> G[eval.jsonl]
+```
+
+A fixed seed makes the shuffle and split repeatable when the input
+dataset and implementation remain unchanged.
+
+#### 7.4 Train, evaluation, and test splits
+
+  -----------------------------------------------------------------------
+  Split                   Purpose                 How it is used
+  ----------------------- ----------------------- -----------------------
+  Training                Teaches the model       Used to calculate
+                                                  gradients and update
+                                                  adapter weights.
+
+  Evaluation / validation Monitors training and   Used during development
+                          selects settings or     and training.
+                          checkpoints             
+
+  Test                    Measures final          Kept untouched until
+                          generalisation          final evaluation.
+  -----------------------------------------------------------------------
+
+``` mermaid
+flowchart LR
+    A[Reviewed dataset] --> B[Train split]
+    A --> C[Validation split]
+    A --> D[Test split]
+    B --> E[Update model]
+    C --> F[Monitor loss and select checkpoint]
+    D --> G[Final evaluation only]
+```
+
+#### 7.5 What is data leakage?
+
+Data leakage occurs when information from evaluation or test data
+improperly influences model training or model selection.
+
+If the same question-answer examples are included in training and final
+testing, the model may memorise them. A high test score would then give
+a misleading impression of generalisation.
+
+Good practice:
+
+-   Keep a test set that the model never sees during training or tuning.
+-   Avoid duplicate or near-duplicate examples across splits.
+-   Record data provenance and split versions.
+-   Do not repeatedly tune against the final test set.
+
+The bootcamp's lab dataset is intentionally small and reuses a golden
+set also used in a RAG evaluation. It exists to demonstrate the workflow
+on a free GPU; its scores should not be treated as evidence of
+production quality.
+
+### 8. Fine-Tuning Configuration
+
+#### 8.1 Important training settings
+
+  ----------------------------------------------------------------------------------
+  Setting                                            Lab value Purpose
+  ------------------------------- ---------------------------- ---------------------
+  `num_train_epochs`                                       `3` Number of complete
+                                                               passes through the
+                                                               training dataset.
+
+  `learning_rate`                                       `2e-4` Controls the size of
+                                                               optimizer updates.
+
+  `per_device_train_batch_size`                            `2` Examples processed
+                                                               per device in one
+                                                               micro-batch.
+
+  `gradient_accumulation_steps`                            `4` Accumulates gradients
+                                                               over multiple
+                                                               micro-batches before
+                                                               an optimizer update.
+
+  Effective batch size                             `2 × 4 = 8` Approximate effective
+                                                               batch size for one
+                                                               device.
+
+  `max_length`                                           `512` Maximum sequence
+                                                               length used by the
+                                                               training
+                                                               configuration.
+
+  Evaluation strategy                                  `epoch` Evaluates at the end
+                                                               of each epoch.
+
+  Save strategy                                        `epoch` Saves a checkpoint at
+                                                               the end of each
+                                                               epoch.
+
+  Precision                                       BF16 or FP16 Uses supported lower
+                                                               precision to reduce
+                                                               memory and improve
+                                                               throughput.
+  ----------------------------------------------------------------------------------
+
+These are lab starting values, not universal recommendations. The right
+values depend on the model, dataset, GPU, and training objective.
+
+#### 8.2 What is an epoch?
+
+An epoch is one complete pass through the training dataset. If the
+dataset contains 1,000 examples:
+
+-   Epoch 1: The model processes all 1,000 examples once.
+-   Epoch 2: The model processes them again.
+-   Epoch 3: The model processes them a third time.
+
+Too many epochs on a small dataset can cause overfitting.
+
+#### 8.3 What is learning rate?
+
+The learning rate controls how large the optimizer's parameter updates
+are.
+
+-   Too high: Training may become unstable, loss may spike, or become
+    NaN.
+-   Too low: Training may progress very slowly or fail to learn
+    sufficiently.
+-   Appropriate: Training can improve while remaining stable.
+
+`2e-4` is a common starting point for some LoRA experiments, but it must
+be evaluated for the selected model and dataset.
+
+#### 8.4 What is gradient accumulation?
+
+Gradient accumulation allows multiple small micro-batches to contribute
+to one optimizer update.
+
+\[ `\text{Effective batch size}`{=tex} = `\text{Micro-batch size}`{=tex}
+`\times`{=tex} `\text{Accumulation steps}`{=tex} `\times`{=tex}
+`\text{Number of devices}`{=tex} \]
+
+For one GPU in the lab:
+
+\[ 2 `\times 4`{=tex} `\times 1`{=tex} = 8 \]
+
+This helps simulate a larger batch without fitting all examples into GPU
+memory simultaneously.
+
+#### 8.5 What is mixed precision?
+
+Mixed-precision training uses lower-precision numeric formats, such as
+FP16 or BF16, for supported computations.
+
+Benefits include reduced memory usage and potentially faster computation
+on compatible hardware. The GPU and training framework determine which
+precision is supported and appropriate.
+
+#### 8.6 Experiment discipline
+
+Change one important training setting at a time when trying to
+understand its effect.
+
+For example:
+
+-   Run A: rank 8.
+-   Run B: rank 16.
+-   Run C: rank 32.
+
+Keep the dataset, base model, evaluation process, and other settings
+fixed. Log every run in MLflow so the comparison is meaningful.
+
+### 9. Training with PEFT and TRL
+
+#### 9.1 What is supervised fine-tuning?
+
+Supervised Fine-Tuning (SFT) trains a model using examples containing an
+input and a desired target response.
+
+For a chat model, examples generally contain structured system, user,
+and assistant messages. The model learns to predict the desired response
+tokens given the preceding context.
+
+#### 9.2 What is TRL's `SFTTrainer`?
+
+TRL provides `SFTTrainer`, a high-level trainer designed for supervised
+fine-tuning of language models.
+
+It brings together:
+
+-   The base model.
+-   The tokenizer or processing class.
+-   Training and evaluation datasets.
+-   Training arguments.
+-   PEFT configuration, when adapters are used.
+
+This avoids implementing the entire training loop manually.
+
+#### 9.3 Shortened training code
+
+``` python
+from peft import LoraConfig
+from trl import SFTConfig, SFTTrainer
+
+peft_config = LoraConfig(
+    r=16,
+    lora_alpha=32,
+    lora_dropout=0.05,
+    task_type="CAUSAL_LM",
+    target_modules=["q_proj", "k_proj", "v_proj", "o_proj"]
+)
+
+config = SFTConfig(
+    output_dir="finetune/outputs",
+    num_train_epochs=3,
+    learning_rate=2e-4,
+    per_device_train_batch_size=2,
+    gradient_accumulation_steps=4,
+    eval_strategy="epoch",
+    save_strategy="epoch",
+    report_to="mlflow"
+)
+
+trainer = SFTTrainer(
+    model=model,
+    args=config,
+    train_dataset=train,
+    eval_dataset=eval,
+    processing_class=tokenizer,
+    peft_config=peft_config
+)
+
+trainer.train()
+
+trainer.model.save_pretrained(
+    "finetune/outputs/adapter"
+)
+```
+
+This is a shortened teaching example. The complete script must also load
+the base model and tokenizer, prepare datasets, configure quantization
+for QLoRA, and ensure package compatibility.
+
+#### 9.4 Understanding the main objects
+
+  -----------------------------------------------------------------------
+  Object                              Responsibility
+  ----------------------------------- -----------------------------------
+  `LoraConfig`                        Defines which layers receive
+                                      adapters and how the adapter is
+                                      configured.
+
+  `SFTConfig`                         Defines training settings,
+                                      evaluation, checkpointing, and
+                                      reporting.
+
+  `SFTTrainer`                        Connects the model, datasets,
+                                      tokenizer, and configuration, then
+                                      runs training.
+
+  `trainer.train()`                   Executes the training loop.
+
+  `save_pretrained()`                 Saves the trained adapter or model
+                                      in the appropriate format.
+  -----------------------------------------------------------------------
+
+#### 9.5 Tracking through `report_to="mlflow"`
+
+This setting configures the training integration to report supported
+training information to MLflow, subject to installed versions and
+integration setup.
+
+The Trainer can record training settings, training loss, evaluation
+loss, learning rate, and progress. Explicitly log information the
+Trainer does not know, such as dataset version, base model revision, Git
+commit, task-specific evaluation score, and adapter artifact.
+
+### 10. Reading Training and Evaluation Loss
+
+#### 10.1 Training loss
+
+Training loss measures how far the model's predictions are from expected
+target tokens on training examples. A decreasing training loss generally
+indicates that the model is fitting the training data.
+
+#### 10.2 Evaluation loss
+
+Evaluation loss measures prediction error on a separate validation
+dataset that is not used to update model weights. It helps estimate
+whether the model is learning patterns that generalise beyond training
+examples.
+
+#### 10.3 Common loss-curve patterns
+
+  -----------------------------------------------------------------------
+  Observation             Likely meaning          What to try
+  ----------------------- ----------------------- -----------------------
+  Training and evaluation Model is learning       Continue monitoring and
+  loss both decrease      useful patterns         inspect real outputs.
+
+  Training loss           Overfitting             Reduce epochs, improve
+  decreases, evaluation                           or expand data, or
+  loss increases                                  lower adapter capacity.
+
+  Both losses remain high Underfitting or         Inspect data first,
+  and flat                data/format issue       then learning rate or
+                                                  rank.
+
+  Loss spikes or becomes  Unstable training,      Lower learning rate and
+  NaN                     excessive learning      inspect examples and
+                          rate, or bad data       numeric configuration.
+  -----------------------------------------------------------------------
+
+``` mermaid
+flowchart TD
+    A[Inspect train and evaluation loss] --> B{Do both decrease?}
+    B -- Yes --> C[Learning appears to be progressing]
+    B -- No --> D{Does train loss fall while eval rises?}
+    D -- Yes --> E[Likely overfitting]
+    D -- No --> F{Are both flat and high?}
+    F -- Yes --> G[Check data, format, learning rate and rank]
+    F -- No --> H[Investigate instability, spikes or NaN]
+```
+
+#### 10.4 Why loss alone is not enough
+
+A lower evaluation loss does not necessarily mean the model is more
+useful for the real task. The model may still produce incorrect factual
+answers, invalid JSON, poor tool-call arguments, repetitive responses,
+or unhelpful output.
+
+Inspect actual model outputs and evaluate the target behaviour using
+task-specific metrics and human review where appropriate.
+
+#### 10.5 Comparing loss curves in MLflow
+
+1.  Open the training run.
+2.  Inspect training and evaluation loss metrics.
+3.  Plot both on the same chart.
+4.  Compare different training runs.
+5.  Identify which configuration produced stable learning.
+6.  Inspect the corresponding adapter and evaluation outputs.
+
+### 11. Checkpoints versus the Final Adapter
+
+#### 11.1 What is a checkpoint?
+
+A checkpoint is a saved training state created during training.
+Depending on the framework and configuration, it can include adapter
+weights, optimizer state, scheduler state, trainer state, and
+information needed to resume training.
+
+#### 11.2 What is the final adapter?
+
+The final adapter is the trained adapter intended to be evaluated,
+registered, merged, or served. It generally contains adapter weights and
+configuration rather than the complete training state.
+
+The bootcamp saves it to:
+
+``` text
+finetune/outputs/adapter/
+```
+
+#### 11.3 Checkpoint versus final adapter
+
+  ----------------------------------------------------------------------------
+  Aspect                  Checkpoint              Final adapter
+  ----------------------- ----------------------- ----------------------------
+  Contents                Adapter weights and     Adapter weights and
+                          training state          configuration
+
+  Size                    Usually larger          Usually smaller
+
+  Purpose                 Resume training or      Load, evaluate, merge, or
+                          select an epoch         serve
+
+  Example location        `checkpoint-*`          `finetune/outputs/adapter`
+                          directories             
+  ----------------------------------------------------------------------------
+
+#### 11.4 Keeping checkpoints
+
+A setting such as:
+
+``` python
+save_total_limit=2
+```
+
+retains only the two most recent checkpoints according to the Trainer's
+checkpoint-management behaviour.
+
+If the best evaluation result occurred in an earlier checkpoint, make
+sure the configuration preserves or explicitly reloads the best
+checkpoint before saving the final adapter.
+
+#### 11.5 Temporary notebook storage
+
+Colab and Kaggle virtual machines may have temporary storage. When the
+session ends or runtime is reset, files on that VM may be lost.
+
+Copy the final adapter to persistent storage, download it if needed,
+save important checkpoints when resuming is required, and record the
+MLflow run ID and base model revision.
+
+### 12. Understanding the Adapter
+
+#### 12.1 What is an adapter?
+
+A LoRA adapter is a small set of learned parameters that modifies the
+behaviour of a compatible frozen base model. It does not normally
+contain the entire original model.
+
+Typical directory:
+
+``` text
+finetune/outputs/adapter/
+├── adapter_config.json
+├── adapter_model.safetensors
+└── tokenizer files
+```
+
+#### 12.2 Important adapter files
+
+  -----------------------------------------------------------------------
+  File                                Purpose
+  ----------------------------------- -----------------------------------
+  `adapter_config.json`               Stores LoRA settings and identifies
+                                      the base model.
+
+  `adapter_model.safetensors`         Contains learned adapter weights.
+
+  Tokenizer files                     May be saved by the training script
+                                      for consistent tokenization and
+                                      deployment.
+  -----------------------------------------------------------------------
+
+#### 12.3 The adapter depends on the exact base model
+
+An adapter is designed for the base model architecture and weight
+configuration on which it was trained.
+
+1.  An adapter must be loaded with its compatible base model.
+2.  Record the exact base model name and revision with every adapter.
+3.  One base model can support multiple task-specific adapters, provided
+    they are compatible with that base.
+
+Example:
+
+``` text
+Base model: Qwen/Qwen2.5-0.5B-Instruct
+
+Adapters:
+  customer-support-adapter
+  incident-summary-adapter
+  json-format-adapter
+```
+
+These adapters are separate learned updates. They are not automatically
+interchangeable with adapters trained on another base model.
+
+### 13. Merging the Adapter or Keeping It Separate
+
+#### 13.1 Merge the adapter into the base model
+
+Merging combines the learned LoRA update with the original model
+weights.
+
+\[ W\_{`\text{merged}`{=tex}} = W + BA \]
+
+The resulting model contains the adapted weights and can be saved as a
+standalone model.
+
+Advantages:
+
+-   One standalone model directory.
+-   Simpler deployment when the serving engine expects a normal model.
+-   No separate adapter selection at inference time.
+
+Disadvantages:
+
+-   The output is much larger than the adapter file.
+-   A separate merged model may be needed for each adapted variant.
+-   Switching versions generally requires switching the deployed model
+    artifact.
+
+#### 13.2 Keep the adapter separate
+
+The base model and adapter remain separate. A compatible serving engine
+loads the base model and applies the adapter.
+
+Advantages:
+
+-   Small adapter files.
+-   Multiple adapters can share one base model.
+-   Easier management of multiple task- or customer-specific variants.
+
+Disadvantages:
+
+-   The serving engine must support the adapter format and loading
+    mechanism.
+-   The adapter remains tied to its compatible base model.
+-   Deployment configuration must select the correct adapter.
+
+#### 13.3 Merge versus separate adapter
+
+  -------------------------------------------------------------------------
+  Aspect                  Merge into base         Keep separate
+  ----------------------- ----------------------- -------------------------
+  Deployment artifact     Standalone adapted      Base model plus adapter
+                          model                   
+
+  Storage                 Larger                  Smaller adapter files
+
+  Serving                 Often simpler           Requires adapter support
+
+  Multiple variants       May need multiple       Can reuse one base with
+                          merged copies           multiple adapters
+
+  Switching versions      Switch model artifact   Switch adapter
+                                                  reference/configuration
+  -------------------------------------------------------------------------
+
+#### 13.4 Example: merging with PEFT
+
+``` python
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from peft import PeftModel
+
+BASE = "Qwen/Qwen2.5-0.5B-Instruct"
+ADAPTER = "finetune/outputs/adapter"
+OUT = "finetune/outputs/merged"
+
+base = AutoModelForCausalLM.from_pretrained(
+    BASE,
+    torch_dtype="auto"
+)
+
+peft_model = PeftModel.from_pretrained(
+    base,
+    ADAPTER
+)
+
+merged = peft_model.merge_and_unload()
+merged.save_pretrained(OUT)
+
+tokenizer = AutoTokenizer.from_pretrained(BASE)
+tokenizer.save_pretrained(OUT)
+```
+
+The bootcamp's shortened example uses FP16 explicitly. Precision and
+loading options should match hardware and model requirements. Evaluate
+the merged model again after merging.
+
+### 14. Tracking Fine-Tuning Runs in MLflow
+
+#### 14.1 Why track fine-tuning in MLflow?
+
+Fine-tuning can involve many combinations of base models, dataset
+versions, LoRA ranks, learning rates, epochs, batch sizes, quantization
+settings, and training code versions.
+
+Without tracking, it becomes difficult to identify which configuration
+produced the best adapter or reproduce the training process. MLflow
+links training configuration, evaluation results, and adapter artifact
+to a specific run.
+
+#### 14.2 What the Trainer logs and what the developer adds
+
+  -----------------------------------------------------------------------
+  Logged by the Trainer/integration   Explicitly added by the developer
+  ----------------------------------- -----------------------------------
+  Training settings                   Dataset version
+
+  Training loss                       Base model name and revision
+
+  Evaluation loss                     Git commit
+
+  Learning rate                       Final task-specific evaluation
+                                      score
+
+  Training progress                   Adapter artifact
+  -----------------------------------------------------------------------
+
+The exact automatically logged fields depend on installed library
+versions and integration.
+
+#### 14.3 Example: track a training run
+
+``` python
+import mlflow
+
+GIT_SHA = "3fa9c1e"
+DATA_VERSION = "v1"
+BASE_MODEL = "Qwen/Qwen2.5-0.5B-Instruct"
+
+with mlflow.start_run(run_name="lora-r16") as run:
+    mlflow.set_tags({
+        "git_sha": GIT_SHA,
+        "data_version": DATA_VERSION,
+        "base_model": BASE_MODEL
+    })
+
+    trainer.train()
+
+    # Illustrative score; replace with a real evaluation result.
+    mlflow.log_metric("task_eval_score", 0.86)
+
+    mlflow.log_artifacts(
+        "finetune/outputs/adapter",
+        artifact_path="adapter"
+    )
+
+    print("Run ID:", run.info.run_id)
+```
+
+#### 14.4 Important information to log
+
+**Model information** - Base model name and exact revision. - Tokenizer
+and chat-template version. - Quantization configuration.
+
+**Dataset information** - Dataset version and source. -
+Train/evaluation/test split versions. - Preprocessing code version.
+
+**Training information** - LoRA rank, alpha, dropout, and target
+modules. - Learning rate and epoch count. - Batch size and gradient
+accumulation. - Maximum sequence length and precision.
+
+**Code and results** - Git commit and dependency versions. - Training
+and evaluation loss. - Task-specific evaluation score. - Adapter
+artifact.
+
+#### 14.5 Register the adapter in the Model Registry
+
+The bootcamp creates a registered model version from the adapter
+artifact and associates it with the MLflow run.
+
+``` python
+from mlflow import MlflowClient
+
+client = MlflowClient()
+model_name = "llmops-rag-adapter"
+
+mv = client.create_model_version(
+    name=model_name,
+    source=f"{run.info.artifact_uri}/adapter",
+    run_id=run.info.run_id
+)
+
+client.set_registered_model_alias(
+    model_name,
+    "candidate",
+    int(mv.version)
+)
+```
+
+This assumes the registered model exists and the adapter artifact is
+available through the configured artifact store. Create the registered
+model first if it does not exist.
+
+The `candidate` alias identifies the adapter version under evaluation.
+It does not automatically mean that the adapter is production-ready.
+
+#### 14.6 Fine-tuning and MLflow architecture
+
+``` mermaid
+flowchart TD
+    A[Versioned training dataset] --> D[Fine-tuning job]
+    B[Base model and revision] --> D
+    C[LoRA or QLoRA configuration] --> D
+    D --> E[Trainer]
+    E --> F[Adapter artifact]
+    E --> G[Training and evaluation metrics]
+    E --> H[MLflow run]
+    F --> H
+    G --> H
+    H --> I[MLflow Model Registry]
+    I --> J[candidate alias]
+    J --> K[Evaluation and approval]
+    K --> L[Serving hand-off]
+```
+
+### 15. Evaluating Whether Fine-Tuning Actually Helped
+
+#### 15.1 Compare the base model and tuned model fairly
+
+A fine-tuned model should not be declared better simply because its
+training loss decreased.
+
+Compare the base model with a good prompt against the fine-tuned model
+using the same held-out evaluation examples and evaluation procedure.
+
+#### 15.2 Read actual model outputs
+
+Inspect responses side by side.
+
+  -----------------------------------------------------------------------
+  Evaluation question     Base model              Fine-tuned model
+  ----------------------- ----------------------- -----------------------
+  Summarise an incident   May produce a long      May follow the required
+                          paragraph               incident-summary format
+
+  Return JSON             May include extra       May follow the expected
+                          explanatory text        JSON structure more
+                                                  consistently
+
+  Classify a ticket       May use inconsistent    May follow the agreed
+                          labels                  label set
+  -----------------------------------------------------------------------
+
+These are illustrative outcomes, not guaranteed effects.
+
+#### 15.3 Check for regressions
+
+A model fine-tuned for one narrow task may become worse at other tasks.
+Test general questions and important existing capabilities:
+
+-   Does the model still understand normal instructions?
+-   Does it still answer general questions reasonably?
+-   Does it produce valid structured output?
+-   Does it use the required chat format?
+-   Does it remain within latency and cost requirements?
+
+#### 15.4 Log the final evaluation result
+
+Log the final task-specific evaluation score in MLflow so that it
+remains linked to the training run, dataset version, base model and
+revision, adapter artifact, and code version.
+
+### 16. Common Fine-Tuning Failures
+
+#### 16.1 Overfitting
+
+**Symptom:** Training loss decreases, but evaluation loss increases. The
+model may repeat or memorise training examples.
+
+**Possible fixes:** Reduce epochs, add more high-quality and diverse
+examples, reduce adapter rank if appropriate, and review duplicate
+examples.
+
+#### 16.2 Catastrophic forgetting
+
+**Symptom:** The tuned model improves on the narrow task but becomes
+worse at general questions or previously supported behaviour.
+
+**Possible fixes:** Reduce learning rate, reduce training epochs,
+include suitable general instruction data, and evaluate existing
+capabilities during development.
+
+#### 16.3 Format drift
+
+**Symptom:** The model produces inconsistent output structures even
+though a specific format is required.
+
+**Possible fixes:** Clean and standardise training answers, use a
+consistent chat template, include representative examples of the desired
+format, and validate outputs against the required schema.
+
+#### 16.4 Data leakage
+
+**Symptom:** Evaluation scores are unexpectedly high, but real-world
+performance is weak.
+
+**Possible fixes:** Keep a test set that is never used for training or
+checkpoint selection, remove duplicates across splits, review dataset
+construction, and evaluate on representative unseen examples.
+
+#### 16.5 Chat-template mismatch
+
+**Symptom:** The model produces strange or degraded responses without
+necessarily raising an error.
+
+**Cause:** Training and serving use different tokenizers or chat
+templates.
+
+**Fix:** Use the compatible tokenizer and chat template in both training
+and serving.
+
+#### 16.6 Wrong base model
+
+**Symptom:** The adapter fails to load or produces nonsensical output.
+
+**Cause:** The adapter is attached to an incompatible base model or
+revision.
+
+**Fix:** Inspect `adapter_config.json` and load the exact compatible
+base model and revision.
+
+#### 16.7 Failure summary
+
+  -----------------------------------------------------------------------
+  Failure                 Sign                    Recommended action
+  ----------------------- ----------------------- -----------------------
+  Overfitting             Evaluation loss rises;  Fewer epochs, better
+                          answers parrot training data, lower rank
+                          data                    
+
+  Forgetting              General questions       Lower learning rate,
+                          become worse            fewer epochs, include
+                                                  general data
+
+  Format drift            Inconsistent output     Clean and standardise
+                          shape                   training examples
+
+  Leakage                 High scores but weak    Keep an untouched test
+                          real-world performance  set
+
+  Template mismatch       Odd replies without an  Same tokenizer and chat
+                          explicit error          template in training
+                                                  and serving
+
+  Wrong base model        Adapter fails to load   Load the base specified
+                          or produces junk output in adapter
+                                                  configuration
+  -----------------------------------------------------------------------
+
+### 17. Hand-Off: From Adapter to Model Gateway
+
+#### 17.1 End-to-end deployment flow
+
+The bootcamp introduces this hand-off:
+
+1.  Fine-tune the base model and create an adapter.
+2.  Track the run and register the adapter in MLflow.
+3.  Assign a registry alias such as `candidate`.
+4.  Evaluate and approve the adapter.
+5.  Merge the adapter into the base model when required by the serving
+    approach.
+6.  Serve the resulting model through vLLM.
+7.  Configure LiteLLM to expose it through an existing
+    application-facing alias such as `chat-default`.
+
+``` mermaid
+flowchart LR
+    A[LoRA or QLoRA adapter] --> B[MLflow tracking and registry]
+    B --> C[Approved adapter version]
+    C --> D[Merge adapter]
+    D --> E[vLLM model serving]
+    E --> F[LiteLLM gateway]
+    F --> G[Application uses chat-default]
+```
+
+#### 17.2 Why use a model gateway alias?
+
+Applications should ideally call a stable gateway alias rather than
+hard-code a provider-specific model or deployment address.
+
+``` text
+Application
+    |
+    v
+LiteLLM gateway
+    |
+    v
+chat-default
+    |
+    v
+Currently configured model deployment
+```
+
+The gateway alias can be configured to point to the tuned model after it
+is deployed and approved. Switching models can then be a gateway
+configuration change rather than a code change in every application.
+
+#### 17.3 Rollback
+
+If the tuned model causes problems, reconfigure the gateway alias to
+point to the previous model deployment. Keep the previous model
+available until the new deployment is proven stable.
+
+The MLflow registry alias records the selected adapter version. The
+gateway alias controls which serving deployment applications use. They
+are related but serve different purposes.
+
+### 18. Hands-on Lab: Fine-Tune and Track with QLoRA
+
+#### 18.1 Lab objective
+
+The lab demonstrates how to open a GPU-enabled notebook, obtain the
+training repository, prepare JSONL data, fine-tune a small model using
+QLoRA, inspect loss curves and parameters in MLflow, save the adapter,
+and record the MLflow run ID and base model.
+
+#### 18.2 Step 1 --- Open a GPU notebook
+
+Use Google Colab or Kaggle and enable a compatible GPU runtime. The lab
+uses a small model so that training can be demonstrated on limited
+hardware.
+
+#### 18.3 Step 2 --- Clone the repository and install requirements
+
+``` python
+!git clone <your-course-repo> llmops
+%cd llmops
+
+!pip install -r finetune/requirements.txt
+```
+
+Replace `<your-course-repo>` with the actual course repository URL.
+
+#### 18.4 Step 3 --- Prepare the dataset
+
+``` python
+!python finetune/prepare_dataset.py
+```
+
+The script creates training and evaluation JSONL files from the source
+dataset. Inspect a few lines of each file before training.
+
+#### 18.5 Step 4 --- Train using QLoRA
+
+``` python
+!python finetune/train_lora.py --qlora
+```
+
+The `--qlora` option selects the quantized base-model loading path in
+the lab script.
+
+#### 18.6 Step 5 --- Inspect the MLflow run
+
+Inspect training parameters, training loss, evaluation loss,
+learning-rate information, run tags, and artifacts.
+
+#### 18.7 Step 6 --- Save the adapter
+
+The lab saves the adapter to:
+
+``` text
+finetune/outputs/adapter/
+```
+
+Copy it to persistent storage or download it before the notebook runtime
+is terminated. Record the MLflow run ID, base model name and revision,
+dataset version, adapter path, and training configuration.
+
+#### 18.8 Where does MLflow log in Colab or Kaggle?
+
+If `MLFLOW_TRACKING_URI` is not set, the notebook may log to a local
+tracking store on the notebook VM.
+
+The notebook cannot access `localhost` on the developer's laptop.
+`localhost` inside the notebook refers to the notebook runtime itself.
+
+For this lab:
+
+-   Use the notebook's local tracking store by default.
+-   Download the run data if it needs to be inspected elsewhere.
+-   Avoid exposing an MLflow server publicly just to complete the lab.
+
+A shared remote tracking server can be configured for an advanced setup,
+but it requires secure network access and correct artifact-store
+configuration.
+
+### 19. Troubleshooting the Fine-Tuning Lab
+
+  -----------------------------------------------------------------------
+  Problem                 Likely cause            What to try
+  ----------------------- ----------------------- -----------------------
+  CUDA out of memory      Batch size or sequence  Reduce batch size or
+                          length is too large     `max_length`; use
+                                                  QLoRA.
+
+  bitsandbytes error      No compatible NVIDIA    Switch to a compatible
+                          GPU or unsupported      Linux GPU runtime and
+                          environment             verify CUDA support.
+
+  Unexpected keyword      Installed TRL or PEFT   Install pinned package
+  argument                version differs from    versions and review
+                          the code                release notes.
+
+  Loss is NaN or flat     Learning-rate, data, or Lower learning rate and
+                          configuration problem   inspect training
+                                                  examples.
+
+  Notebook disconnects    Idle timeout or runtime Save
+                          limit                   adapter/checkpoints to
+                                                  persistent storage.
+
+  Nonsensical output      Wrong base model,       Load the base model
+                          tokenizer, or chat      specified by
+                          template                `adapter_config.json`
+                                                  and use the matching
+                                                  tokenizer/template.
+  -----------------------------------------------------------------------
+
+#### 19.1 Version compatibility
+
+Fine-tuning libraries evolve quickly. APIs for Transformers, PEFT, TRL,
+bitsandbytes, and Accelerate can change between releases.
+
+For a reproducible lab:
+
+-   Use the repository's pinned dependency versions.
+-   Avoid upgrading one library independently without checking
+    compatibility.
+-   Record installed package versions in the MLflow run or as an
+    artifact.
+-   Test the complete training and loading workflow after changing
+    versions.
+
+### 20. Interview Preparation --- Important Questions and Answers
+
+#### 20.1 What is fine-tuning?
+
+Fine-tuning is the process of continuing training of a pre-trained model
+on a task-specific dataset to improve a particular behaviour, output
+format, style, or narrow task. It adjusts model parameters using
+examples of the desired behaviour.
+
+#### 20.2 When should you use fine-tuning instead of RAG?
+
+Use RAG when the problem is missing, external, or frequently changing
+information. Use fine-tuning when the problem is consistent behaviour,
+style, structured output, or a specialised task that prompting alone
+cannot reliably achieve. Fine-tuning is not the preferred way to keep
+frequently changing facts up to date.
+
+#### 20.3 What is the difference between full fine-tuning and PEFT?
+
+Full fine-tuning updates most or all of the base model's trainable
+weights and requires substantial memory for weights, gradients, and
+optimizer state. PEFT freezes the base model and trains a small set of
+additional parameters, such as LoRA adapters. PEFT reduces compute and
+storage requirements and allows multiple adapters to share one base
+model.
+
+#### 20.4 What is LoRA?
+
+LoRA stands for Low-Rank Adaptation. It freezes the original model
+weights and learns a small update represented by two low-rank matrices,
+commonly written as (BA). Only these adapter matrices are trained,
+reducing trainable parameters compared with full fine-tuning.
+
+#### 20.5 Explain the LoRA equation.
+
+If (W) is the original weight matrix, LoRA represents the update as:
+
+\[ W\_{`\text{effective}`{=tex}} = W + BA \]
+
+The original matrix (W) stays frozen. The smaller matrices (A) and (B)
+are trained. Their dimensions are controlled by rank (r), which
+determines adapter capacity and parameter count.
+
+#### 20.6 What is LoRA rank?
+
+Rank controls the dimensions of the low-rank adapter matrices and
+therefore the number of trainable adapter parameters. A higher rank
+gives the adapter more capacity but also increases parameter count and
+memory use. Start with a modest rank and increase it only when
+evaluation indicates underfitting.
+
+#### 20.7 What is `lora_alpha`?
+
+`lora_alpha` is a scaling hyperparameter that controls the strength of
+the LoRA update. In the common LoRA scaling convention, the update is
+multiplied by `lora_alpha / r`. The exact scaling can differ for
+alternative LoRA variants.
+
+#### 20.8 What is `lora_dropout`?
+
+`lora_dropout` applies dropout to the adapter input path during
+training. It acts as regularisation and can help reduce overfitting. A
+common starting value in the bootcamp is `0.05`.
+
+#### 20.9 What are `target_modules` in LoRA?
+
+`target_modules` specifies which model layers receive LoRA adapters. The
+bootcamp selects attention projection modules `q_proj`, `k_proj`,
+`v_proj`, and `o_proj`. Names depend on model architecture.
+
+#### 20.10 What is QLoRA?
+
+QLoRA stands for Quantized Low-Rank Adaptation. It loads the frozen base
+model in a low-bit representation, commonly 4-bit, and trains LoRA
+adapters on top of it. This reduces GPU memory needed to hold the base
+model.
+
+#### 20.11 What is the difference between LoRA and QLoRA?
+
+LoRA commonly loads the base model in FP16 or BF16 and trains small
+adapter parameters. QLoRA additionally loads the frozen base model in a
+quantized representation, commonly 4-bit. QLoRA usually requires less
+memory, although quantization can introduce computation overhead and
+environment requirements.
+
+#### 20.12 What is NF4?
+
+NF4 stands for NormalFloat 4. It is a 4-bit data type designed for
+quantizing normally distributed neural-network weights. It is commonly
+used in QLoRA to represent the frozen base model efficiently.
+
+#### 20.13 What is PEFT?
+
+PEFT stands for Parameter-Efficient Fine-Tuning. It is a family of
+techniques that adapts a pre-trained model by training relatively few
+parameters instead of updating the entire model. LoRA is one PEFT
+technique, and Hugging Face's PEFT library provides implementations.
+
+#### 20.14 What is the role of Transformers, PEFT, and TRL?
+
+Transformers loads the base model and tokenizer. PEFT configures and
+applies the LoRA adapter. TRL provides the supervised fine-tuning
+trainer, such as `SFTTrainer`, which connects the model, datasets, and
+training settings and executes the training loop.
+
+#### 20.15 What is supervised fine-tuning?
+
+Supervised fine-tuning trains a model using examples containing an input
+and a desired response. For chat models, examples are usually structured
+as system, user, and assistant messages. The model learns to generate
+the expected response given the preceding conversation context.
+
+#### 20.16 What is JSONL?
+
+JSONL stands for JSON Lines. It is a text format in which each line
+contains one independent JSON object. It is convenient for training
+datasets because examples can be processed line by line. The bootcamp
+uses chat messages in JSONL format.
+
+#### 20.17 Why is data quality important in fine-tuning?
+
+The model learns patterns present in the training examples. Incorrect,
+duplicated, inconsistent, or poorly formatted examples can teach
+undesirable behaviour. Data should be reviewed, deduplicated,
+standardised, permission-checked, and representative of the target task.
+
+#### 20.18 What is the difference between training, evaluation, and test datasets?
+
+The training set updates model parameters. The evaluation or validation
+set monitors performance during development and helps select settings or
+checkpoints. The test set is kept untouched until final evaluation so
+that it provides a more independent estimate of generalisation.
+
+#### 20.19 What is data leakage?
+
+Data leakage occurs when information from evaluation or test data
+influences training or model selection. Duplicated test examples in the
+training set can produce misleadingly high scores. Keep a separate test
+set that is not used for training or tuning.
+
+#### 20.20 What is an epoch?
+
+An epoch is one complete pass through the training dataset. If the
+training dataset has 1,000 examples, one epoch means the model has
+processed those examples once. Too many epochs on a small dataset can
+lead to overfitting.
+
+#### 20.21 What is gradient accumulation?
+
+Gradient accumulation combines gradients from multiple smaller
+micro-batches before performing an optimizer update. It allows training
+with a larger effective batch size while using less memory per
+micro-batch.
+
+#### 20.22 What is mixed-precision training?
+
+Mixed-precision training uses lower-precision numeric formats such as
+FP16 or BF16 for supported operations. It can reduce memory usage and
+improve training speed on compatible hardware.
+
+#### 20.23 What is the difference between training loss and evaluation loss?
+
+Training loss measures prediction error on examples used to update the
+model. Evaluation loss measures prediction error on a separate
+validation dataset. Comparing both helps identify whether the model is
+learning useful patterns or overfitting.
+
+#### 20.24 Training loss decreases but evaluation loss increases. What does this mean?
+
+This is a common sign of overfitting. The model is fitting training
+examples but generalising poorly to unseen validation examples. Reduce
+training epochs, improve or expand the dataset, review duplicates, or
+reduce adapter capacity.
+
+#### 20.25 What is catastrophic forgetting?
+
+Catastrophic forgetting occurs when fine-tuning improves a narrow task
+but degrades previously learned capabilities. It can be mitigated by
+reducing learning rate or training duration, using representative data,
+and including suitable general-purpose examples.
+
+#### 20.26 What is the difference between a checkpoint and a final adapter?
+
+A checkpoint can contain adapter weights and training state, such as
+optimizer and scheduler information, so training can be resumed. A final
+adapter generally contains learned adapter weights and configuration
+needed to load or serve it, without the full training state.
+
+#### 20.27 Why does an adapter need the exact base model?
+
+The adapter represents a learned update designed for a particular base
+model architecture and weight configuration. Applying it to an
+incompatible model can fail or produce incorrect output. Store the base
+model name and exact revision with the adapter.
+
+#### 20.28 What is the difference between merging an adapter and keeping it separate?
+
+Merging combines the LoRA update with the base model weights to create a
+standalone adapted model. Keeping it separate preserves a small adapter
+that is loaded alongside the base model. Merging can simplify serving,
+while separate adapters make it easier to maintain multiple variants on
+one base model.
+
+#### 20.29 How do you track a fine-tuning run in MLflow?
+
+I create an MLflow run for each training configuration. I record the
+base model and revision, dataset version, LoRA settings, quantization
+configuration, learning rate, epochs, batch size, and Git commit. The
+Trainer reports training and evaluation loss, while I explicitly log the
+final task-specific evaluation score and adapter directory as an
+artifact. I then register the adapter version and assign an alias such
+as `candidate`.
+
+#### 20.30 How do you know whether fine-tuning actually improved the model?
+
+I compare the base model with a strong prompt against the fine-tuned
+model using the same held-out examples and evaluation procedure. I
+inspect actual outputs, task-specific metrics, structured-output
+validity, latency, and cost. I also test general questions to detect
+regressions. A lower training loss alone is not sufficient evidence of
+improvement.
+
+#### 20.31 How would you deploy a fine-tuned model behind an LLM gateway?
+
+I would evaluate and register the adapter, then either merge it into the
+base model or keep it separate if the serving engine supports adapters.
+I would deploy the compatible model through a serving engine such as
+vLLM and configure the LLM gateway, such as LiteLLM, to expose it
+through a stable alias. Applications would continue calling the same
+gateway alias while gateway configuration determines which deployment
+receives requests.
+
+#### 20.32 What should be logged for reproducibility?
+
+Record the base model and revision, tokenizer and chat template, dataset
+and split versions, preprocessing code, LoRA and quantization settings,
+training hyperparameters, dependency versions, Git commit, evaluation
+metrics, and adapter artifact. This allows another developer to
+understand and reproduce the experiment.
+
+### 21. Key Takeaways
+
+1.  **Choose the cheapest effective solution first:** Try prompt
+    engineering and RAG before fine-tuning.
+2.  **Fine-tune for behaviour, not frequently changing facts:** Use
+    retrieval for external and changing knowledge.
+3.  **Use PEFT to reduce training cost:** LoRA freezes the base model
+    and trains small adapter matrices.
+4.  **Use QLoRA when memory is constrained:** It loads the frozen base
+    model in a quantized representation, commonly 4-bit.
+5.  **Data quality determines the result:** Clean, reviewed,
+    permissioned, and representative examples matter more than raw
+    dataset size.
+6.  **Keep evaluation separate:** Use an untouched test set for final
+    evaluation and avoid data leakage.
+7.  **Monitor both training and evaluation loss:** Falling training loss
+    with rising evaluation loss is a warning sign for overfitting.
+8.  **Preserve base-model identity:** An adapter must be loaded with its
+    compatible base model and revision.
+9.  **Choose deployment format deliberately:** Merge the adapter for a
+    standalone model or keep it separate when the serving engine
+    supports adapters.
+10. **Track every run in MLflow:** Record data, base model, code,
+    settings, metrics, and adapter artifacts.
+11. **Evaluate real outputs:** Loss alone does not prove fine-tuning
+    improved the target behaviour.
+12. **Keep the gateway stable:** A gateway alias lets applications use a
+    stable model interface while deployment configuration changes.
+
+### 22. Quick Revision Sheet
+
+  -----------------------------------------------------------------------
+  Term                                One-line explanation
+  ----------------------------------- -----------------------------------
+  Fine-tuning                         Continuing training of a
+                                      pre-trained model on task-specific
+                                      examples.
+
+  Prompt engineering                  Improving behaviour through
+                                      instructions and examples without
+                                      updating weights.
+
+  RAG                                 Retrieving external information and
+                                      supplying it as context to a model.
+
+  Full fine-tuning                    Updating most or all trainable
+                                      base-model weights.
+
+  PEFT                                Adapting a model by training a
+                                      small number of parameters.
+
+  LoRA                                PEFT technique that learns low-rank
+                                      weight updates while freezing the
+                                      base model.
+
+  QLoRA                               LoRA training with a quantized
+                                      frozen base model, commonly 4-bit.
+
+  Rank (`r`)                          Controls dimensions and capacity of
+                                      LoRA adapter matrices.
+
+  `lora_alpha`                        Scaling parameter for the LoRA
+                                      update.
+
+  `lora_dropout`                      Dropout regularisation applied to
+                                      the adapter path.
+
+  `target_modules`                    Layers into which LoRA adapters are
+                                      inserted.
+
+  NF4                                 NormalFloat 4-bit representation
+                                      used in QLoRA.
+
+  SFT                                 Supervised Fine-Tuning using input
+                                      and desired-output examples.
+
+  `SFTTrainer`                        TRL utility that runs supervised
+                                      fine-tuning.
+
+  JSONL                               Text format with one JSON object
+                                      per line.
+
+  Epoch                               One complete pass through the
+                                      training dataset.
+
+  Learning rate                       Controls the size of optimizer
+                                      updates.
+
+  Gradient accumulation               Combines gradients across
+                                      micro-batches before an optimizer
+                                      update.
+
+  Training loss                       Prediction error on training
+                                      examples.
+
+  Evaluation loss                     Prediction error on validation
+                                      examples.
+
+  Overfitting                         Model fits training data but
+                                      generalises poorly.
+
+  Data leakage                        Evaluation/test information
+                                      improperly influences training or
+                                      model selection.
+
+  Checkpoint                          Saved training state that can
+                                      support resuming or selecting an
+                                      epoch.
+
+  Adapter                             Small learned parameter set applied
+                                      to a compatible base model.
+
+  Merge                               Combines adapter updates with base
+                                      model weights.
+
+  MLflow run                          Record of one training
+                                      configuration and its results.
+
+  Model Registry                      Manages named model artifacts and
+                                      their versions.
+
+  Candidate alias                     Registry alias identifying a model
+                                      version under evaluation.
+
+  Gateway alias                       Stable application-facing name
+                                      mapped to a serving deployment.
+  -----------------------------------------------------------------------
+
+### 23. Day 7 Wrap-up and Preparation for Day 8
+
+#### 23.1 Before moving to Day 8
+
+-   Finish the fine-tuning lab on Colab or Kaggle.
+-   Save the final adapter to persistent storage.
+-   Record the MLflow run ID.
+-   Record the exact base model name and revision.
+-   Record the dataset version and training configuration.
+-   Inspect training and evaluation loss curves.
+-   Compare the base and fine-tuned model on held-out examples.
+-   Never commit tokens, credentials, or private adapter files to Git
+    unless repository and data-sharing policies explicitly permit it.
+
+#### 23.2 Coming up in Day 8 --- Model Serving with vLLM
+
+Day 8 moves from training to inference and serving.
+
+Topics include:
+
+-   Batching.
+-   KV cache.
+-   PagedAttention.
+-   OpenAI-compatible endpoints.
+-   Serving quantized models.
+-   Connecting the served model to the LLM gateway.
+
+The Day 7 output is a tracked and evaluated adapter. Day 8 focuses on
+serving the compatible model efficiently and exposing it to applications
+through an API and gateway.
