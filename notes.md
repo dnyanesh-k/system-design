@@ -6,8 +6,6 @@
 
 # **Switch preparation plan: December 20 → March 2027**
 
-Your next switch should be approached as a **focused interview preparation sprint**, not as four separate subjects to master.
-
 Based on the resume we recently discussed, you're positioning yourself as an experienced AI Engineer with:
 
 - Enterprise RAG and knowledge retrieval
