@@ -6,15 +6,7 @@
 
 # **Switch preparation plan: December 20 → March 2027**
 
-Based on the resume we recently discussed, you're positioning yourself as an experienced AI Engineer with:
 
-- Enterprise RAG and knowledge retrieval
-- MCP-powered tools and enterprise integrations
-- Python, FastAPI and backend development
-- AWS, deployment and production systems
-- LLMOps and evaluation
-
-You have approximately 3.2 years of experience, so interviewers will expect more than theoretical knowledge. They will expect you to explain architecture decisions, troubleshoot production scenarios, write code and defend the systems you've built.
 
 The biggest risk is spending December and January consuming material without becoming interview-ready.
 
