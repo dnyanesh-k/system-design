@@ -281,7 +281,7 @@ def majority_element1(nums):
 # algo works by maintaining a candidate and a count. When we see the candidate, we increment the count; otherwise, we decrement it. When the count reaches 0, we pick a new candidate. Since the majority element appears more than half the time, it will survive this elimination process and remain as the final candidate.
 # TC = O(n)
 # SC = O(1)
-def majority_element(nums):
+def majority_element2(nums):
     result = count = 0
 
     for num in nums:
@@ -295,5 +295,17 @@ def majority_element(nums):
 
 # res=0,5,1,5    count=0,1,2,1,0,1,0,1,0    num=5,5,1,1,1,5,5,6
 # res=0,1  count=0,1,2,1  num=1,1,2
+
+# Randomization
+# Since the majority element appears more than n/2 times, any random pick has greater than 50% chance of selecting it. We repeatedly pick a random element and check if it's the majority. On average, we need only about 2 picks to find the answer, making this surprisingly efficient in practice.
+import random
+def majority_element(nums):
+    n = len(nums)
+    while True:
+        candidate = random.choice(nums)
+        if nums.count(candidate) > n //2:
+            return candidate      
+
 nums = [1,1,2]
+# n=3,  candidate=1 
 print(majority_element(nums))
