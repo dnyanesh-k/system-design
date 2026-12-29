@@ -268,7 +268,7 @@ val = 0
 
 # TC = O(n)
 # SC = O(n)
-def majority_element(nums):
+def majority_element1(nums):
     count = {}
     result = max_count = 0
     for num in nums:
@@ -277,5 +277,21 @@ def majority_element(nums):
         max_count = max(max_count, count[num])
     return result
 
-nums = [5,5,1,1,1,5,5]
+# Boyer-Moore Voting Algorithm
+# algo works by maintaining a candidate and a count. When we see the candidate, we increment the count; otherwise, we decrement it. When the count reaches 0, we pick a new candidate. Since the majority element appears more than half the time, it will survive this elimination process and remain as the final candidate.
+def majority_element(nums):
+    result = count = 0
+
+    for num in nums:
+        if count == 0:
+            result == num
+        if num == result:
+            count += 1
+        else:
+            count -= 1
+    return result
+
+# res=0,5,1,5    count=0,1,2,1,0,1,0,1,0    num=5,5,1,1,1,5,5,6
+# res=0,1  count=0,1,2,1  num=1,1,2
+nums = [1,1,2]
 print(majority_element(nums))
