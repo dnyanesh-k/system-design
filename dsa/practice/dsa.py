@@ -248,6 +248,8 @@ def remove_element2(nums, val):
             k+=1
     return k
 
+# TC = O(n)
+# SC = O(1)
 def remove_element(nums, val):
     i= 0
     n = len(nums)
