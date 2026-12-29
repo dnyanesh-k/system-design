@@ -264,5 +264,18 @@ def remove_element(nums, val):
 
 nums = [0,3,3,2,4]
 val = 0
-print(remove_element(nums, val))
-        
+# print(remove_element(nums, val))
+
+# TC = O(n)
+# SC = O(n)
+def majority_element(nums):
+    count = {}
+    result = max_count = 0
+    for num in nums:
+        count[num] = count.get(num, 0) + 1
+        result = num
+        max_count = max(max_count, count[num])
+    return result
+
+nums = [5,5,1,1,1,5,5]
+print(majority_element(nums))
