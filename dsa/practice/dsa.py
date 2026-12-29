@@ -248,7 +248,19 @@ def remove_element2(nums, val):
             k+=1
     return k
 
-nums = [0,0,3,3,2,2,3,2,4]
+def remove_element(nums, val):
+    i= 0
+    n = len(nums)
+    # n = 5 and last index is 4 
+    while i < n:
+        if nums[i] == val:
+            n -= 1
+            nums[i] = nums[n]
+        else:
+            i += 1
+    return n
+
+nums = [0,3,3,2,4]
 val = 0
 print(remove_element(nums, val))
         
