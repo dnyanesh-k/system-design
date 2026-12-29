@@ -223,4 +223,20 @@ def longest_common_prefix1(strs):
     return prefix
 
 strs = ["bant","bang","bank","band"]
-print(longest_common_prefix1(strs))
+# print(longest_common_prefix1(strs))
+
+def remove_element1(nums, val):
+    temp = []
+    for num in nums:
+        if num == val:
+            continue
+        temp.append(num)
+    
+    for i in range(len(temp)):
+        nums[i] = temp[i]
+    return len(temp), nums
+
+nums = [0,0,3,3,2,2,3,2,4]
+val = 3
+print(remove_element(nums, val))
+        
