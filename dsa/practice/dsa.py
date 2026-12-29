@@ -279,6 +279,8 @@ def majority_element1(nums):
 
 # Boyer-Moore Voting Algorithm
 # algo works by maintaining a candidate and a count. When we see the candidate, we increment the count; otherwise, we decrement it. When the count reaches 0, we pick a new candidate. Since the majority element appears more than half the time, it will survive this elimination process and remain as the final candidate.
+# TC = O(n)
+# SC = O(1)
 def majority_element(nums):
     result = count = 0
 
