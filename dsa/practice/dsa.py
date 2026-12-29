@@ -225,6 +225,8 @@ def longest_common_prefix1(strs):
 strs = ["bant","bang","bank","band"]
 # print(longest_common_prefix1(strs))
 
+# TC = O(n)
+# SC = O(n)
 def remove_element1(nums, val):
     temp = []
     for num in nums:
@@ -236,7 +238,17 @@ def remove_element1(nums, val):
         nums[i] = temp[i]
     return len(temp), nums
 
+# TC = O(n)
+# SC = O(1)
+def remove_element2(nums, val):
+    k = 0
+    for i in range(len(nums)):
+        if nums[i] != val:
+            nums[k] = nums[i]
+            k+=1
+    return k
+
 nums = [0,0,3,3,2,2,3,2,4]
-val = 3
+val = 0
 print(remove_element(nums, val))
         
