@@ -6,8 +6,6 @@
 
 # **Switch preparation plan: December 20 → March 2027**
 
-
-
 The biggest risk is spending December and January consuming material without becoming interview-ready.
 
 **Your goal should be to start applying in January, not to finish learning everything by January.**
@@ -17,28 +15,17 @@ The biggest risk is spending December and January consuming material without bec
 I would prioritize your four areas like this:
 
 ## **1. Revision + project deep dive**
-
-Your resume must be interview-ready first.
-
-30%
+Your resume must be interview-ready first. - 30%
 
 ## **2. System Design**
-
-High leverage for experienced AI/backend roles.
-
-25%
+High leverage for experienced AI/backend roles. - 25%
 
 ## **3. DSA**
-
-Consistent practice; avoid an endless problem list.
-
-25%
+Consistent practice; avoid an endless problem list. - 25%
 
 ## **4. LLMOps**
 
-Differentiate yourself through production AI knowledge.
-
-20%
+Differentiate yourself through production AI knowledge. - 20%
 
 These percentages apply to your **preparation time**, not your total career importance.
 
