@@ -230,9 +230,8 @@ strs = ["bant","bang","bank","band"]
 def remove_element1(nums, val):
     temp = []
     for num in nums:
-        if num == val:
-            continue
-        temp.append(num)
+        if num != val:            
+            temp.append(num)
     
     for i in range(len(temp)):
         nums[i] = temp[i]
@@ -320,4 +319,11 @@ def majority_element(nums):
 # res=0,1,2  count=0  max_count=0,1,2  
 nums = [1,1,2,2,2]
 # n=3,  candidate=1 
-print(majority_element(nums))
+# print(majority_element(nums))c
+
+# def remove_element(nums, val):
+    
+
+nums = [0,3,3,2,4]
+val = 0
+print(remove_element1(nums, val))
