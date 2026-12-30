@@ -366,4 +366,25 @@ h = MyHashSet()
 h.add(1)
 h.add(2)
 h.remove(1)
-print(h.contains(2))
+# print(h.contains(2))
+
+# Design a HashMap
+class MyHashMap:
+    def __init__(self):
+        self.map = [-1] * 1000001
+
+    def add(self, key: int, value: int) -> None:
+        self.map[key] = value
+
+    def get(self, key: int) -> int:
+        return self.map[key]
+
+    def remove(self, key: int) -> None:
+        self.map[key] = -1
+
+m = MyHashMap()
+m.add(1, "soham")
+m.add(2, "shivu")
+m.remove(1)
+print(m.get(2))
+print(m.get(1))
