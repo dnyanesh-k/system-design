@@ -50,6 +50,7 @@
 
 # List Comprehensions
 # Flattening a 2D matrix into a 1D list
+import random
 from typing import List
 
 
@@ -67,8 +68,10 @@ flat = [num for row in matrix for num in row]
 even_flat = [num for row in matrix for num in row if num % 2 == 0]
 # print(even_flat)
 
-# Brute Force 
+# Brute Force
 # Time Complexity: O(n^2)
+
+
 def has_duplicate1(numbers):
     for i in range(len(numbers)):
         for j in range(i+1, len(numbers)):
@@ -78,6 +81,8 @@ def has_duplicate1(numbers):
 
 # Optimized
 # Time Complexity: O(n)
+
+
 def has_duplicate(numbers):
     seen = {}
     for number in numbers:
@@ -90,8 +95,10 @@ def has_duplicate(numbers):
 # print(has_duplicate(numbers))
 
 # TC = O(n) n is length of input array, and we iterated twice over it which is 2n
-# SC = O(n) 
-def get_concatenation1(numbers)-> List[int]:
+# SC = O(n)
+
+
+def get_concatenation1(numbers) -> List[int]:
     ans = []
     for i in range(2):
         for num in numbers:
@@ -99,8 +106,10 @@ def get_concatenation1(numbers)-> List[int]:
     return ans
 
 # TC = O(n) n is length of input array and we iterate input once but still perform 2n total writes to output array
-# SC = O(n) - 
-def get_concatenation(numbers)-> List[int]:
+# SC = O(n) -
+
+
+def get_concatenation(numbers) -> List[int]:
     n = len(numbers)
     ans = [0] * (2 * n)
     for i in range(n):
@@ -111,6 +120,7 @@ def get_concatenation(numbers)-> List[int]:
 # numbers = [1, 2, 3]
 # print(get_concatenation(numbers))
 
+
 def contains_duplicate1(numbers):
     for i in range(len(numbers)):
         for j in range(i+1, len(numbers)):
@@ -119,6 +129,8 @@ def contains_duplicate1(numbers):
     return False
 
 # TC = O(n), SC = O(n)
+
+
 def contains_duplicate2(numbers):
     seen = {}
     for num in numbers:
@@ -128,6 +140,8 @@ def contains_duplicate2(numbers):
     return False
 
 # TC = O(n), SC = O(n)
+
+
 def contains_duplicate2(numbers):
     seen = set()
     for num in numbers:
@@ -137,14 +151,19 @@ def contains_duplicate2(numbers):
     return False
 
 # TC = O(n), SC = O(n)
+
+
 def contains_duplicate(numbers):
     return len(set(numbers)) < len(numbers)
+
 
 numbers = [1, 2, 3, 4, 5]
 # print(contains_duplicate(numbers))
 
 # TC = O(m + n)
 # SC = O(1) at most 26 different chars only
+
+
 def is_anagram1(s, t):
     if len(s) != len(t):
         return False
@@ -154,7 +173,8 @@ def is_anagram1(s, t):
     count_t = {}
     for i in range(len(s)):
         # dictionary[key] = 1 + dictionary.get(key, default_value)
-        count_s[s[i]] = 1 + count_s.get(s[i], 0)  # If the key exists, return its existing value else return default value
+        # If the key exists, return its existing value else return default value
+        count_s[s[i]] = 1 + count_s.get(s[i], 0)
         # e.g => count_s['r'] = 1
         count_t[t[i]] = 1 + count_t.get(t[i], 0)
     return count_s == count_t
@@ -190,7 +210,7 @@ def two_sum(nums, target):
         
         prevMap[num] = i
 
-nums = [0,3,4,5,6]
+nums = [0, 3, 4, 5, 6]
 target = 7
 # print(two_sum(nums, target))
 # {'7':0, '4':1, '3'}
@@ -214,7 +234,7 @@ def longest_common_prefix(strs):
 def longest_common_prefix1(strs):
     prefix = strs[0]
     for i in range(1, len(strs)):
-        j=0
+        j = 0
         while j < min(len(prefix), len(strs[i])):
             if prefix[i] != strs[i][j]:
                 break
@@ -222,7 +242,7 @@ def longest_common_prefix1(strs):
         prefix = prefix[:j]
     return prefix
 
-strs = ["bant","bang","bank","band"]
+strs = ["bant", "bang", "bank", "band"]
 # print(longest_common_prefix1(strs))
 
 # TC = O(n)
@@ -230,9 +250,9 @@ strs = ["bant","bang","bank","band"]
 def remove_element1(nums, val):
     temp = []
     for num in nums:
-        if num != val:            
+        if num != val:
             temp.append(num)
-    
+
     for i in range(len(temp)):
         nums[i] = temp[i]
     return len(temp), nums
@@ -244,15 +264,15 @@ def remove_element2(nums, val):
     for i in range(len(nums)):
         if nums[i] != val:
             nums[k] = nums[i]
-            k+=1
+            k += 1
     return k
 
 # TC = O(n)
 # SC = O(1)
 def remove_element(nums, val):
-    i= 0
+    i = 0
     n = len(nums)
-    # n = 5 and last index is 4 
+    # n = 5 and last index is 4
     while i < n:
         if nums[i] == val:
             n -= 1
@@ -261,7 +281,7 @@ def remove_element(nums, val):
             i += 1
     return n
 
-nums = [0,3,3,2,4]
+nums = [0, 3, 3, 2, 4]
 val = 0
 # print(remove_element(nums, val))
 
@@ -298,13 +318,12 @@ def majority_element2(nums):
 
 # Randomization
 # Since the majority element appears more than n/2 times, any random pick has greater than 50% chance of selecting it. We repeatedly pick a random element and check if it's the majority. On average, we need only about 2 picks to find the answer, making this surprisingly efficient in practice.
-import random
 def majority_element1(nums):
     n = len(nums)
     while True:
         candidate = random.choice(nums)
-        if nums.count(candidate) > n //2:
-            return candidate      
+        if nums.count(candidate) > n // 2:
+            return candidate
 
 def majority_element(nums):
     count = {}
@@ -316,14 +335,35 @@ def majority_element(nums):
             max_count = max(count[num], max_count)
     return res
 
-# res=0,1,2  count=0  max_count=0,1,2  
-nums = [1,1,2,2,2]
-# n=3,  candidate=1 
+# res=0,1,2  count=0  max_count=0,1,2
+nums = [1, 1, 2, 2, 2]
+# n=3,  candidate=1
 # print(majority_element(nums))c
 
 # def remove_element(nums, val):
-    
 
-nums = [0,3,3,2,4]
-val = 0
-print(remove_element1(nums, val))
+# nums = [0,3,3,2,4]
+# val = 0
+# print(remove_element1(nums, val))
+
+# Design a HashSet
+class MyHashSet:
+    def __init__(self):
+        self.data = []
+
+    def add(self, key: int) -> None:
+        if key not in self.data:
+            self.data.append(key)
+
+    def remove(self, key: int) -> None:
+        if key in self.data:
+            self.data.remove(key)
+
+    def contains(self, key: int) -> bool:
+        return key in self.data
+
+h = MyHashSet()
+h.add(1)
+h.add(2)
+h.remove(1)
+print(h.contains(2))
