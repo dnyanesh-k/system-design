@@ -273,8 +273,9 @@ def majority_element1(nums):
     result = max_count = 0
     for num in nums:
         count[num] = count.get(num, 0) + 1
-        result = num
-        max_count = max(max_count, count[num])
+        if count[num] > max_count:
+            result = num
+            max_count = max(max_count, count[num])
     return result
 
 # Boyer-Moore Voting Algorithm
@@ -299,13 +300,24 @@ def majority_element2(nums):
 # Randomization
 # Since the majority element appears more than n/2 times, any random pick has greater than 50% chance of selecting it. We repeatedly pick a random element and check if it's the majority. On average, we need only about 2 picks to find the answer, making this surprisingly efficient in practice.
 import random
-def majority_element(nums):
+def majority_element1(nums):
     n = len(nums)
     while True:
         candidate = random.choice(nums)
         if nums.count(candidate) > n //2:
             return candidate      
 
-nums = [1,1,2]
+def majority_element(nums):
+    count = {}
+    res = max_count = 0
+    for num in nums:
+        count[num] = count.get(num, 0) + 1
+        if count[num] > max_count:
+            res = num
+            max_count = max(count[num], max_count)
+    return res
+
+# res=0,1,2  count=0  max_count=0,1,2  
+nums = [1,1,2,2,2]
 # n=3,  candidate=1 
 print(majority_element(nums))
