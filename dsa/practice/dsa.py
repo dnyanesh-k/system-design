@@ -386,5 +386,16 @@ m = MyHashMap()
 m.add(1, "soham")
 m.add(2, "shivu")
 m.remove(1)
-print(m.get(2))
-print(m.get(1))
+# print(m.get(2))
+# print(m.get(1))
+
+def has_duplicates(nums):
+    seen = {}
+    for num in nums:
+        if num in seen:
+            return True 
+        seen[num] = True
+    return False
+
+nums = [1, 2, 3, 4, 4, 5]
+print(has_duplicates(nums))
