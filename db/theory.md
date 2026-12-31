@@ -2,6 +2,7 @@
 
 > Examples use **PostgreSQL** unless stated otherwise.
 
+https://dssd.in/blogs/sql-interview-questions-for-freshers
 ## Sample Schema (used in all examples)
 
 ```sql
