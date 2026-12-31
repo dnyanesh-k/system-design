@@ -447,4 +447,62 @@ def group_anagrams(strs):
 # TC = m * n + m
 # TC = m * n
 strs = ["act","pots","tops","cat","stop","hat", "mad", "dam"]
-print(group_anagrams(strs))
+# print(group_anagrams(strs))
+
+def partition(nums, left, right):
+    mid = (left + right) // 2
+    nums[left+1], nums[mid] = nums[mid], nums[left+1]
+
+    if nums[left] > nums[right]:
+        nums[right], nums[left] = nums[left], nums[right]
+    if nums[left+1] > nums[right]:
+        nums[left + 1], nums[right] = nums[right], nums[left + 1]
+    if nums[left] > nums[left+1]:
+        nums[left], nums[left+1] = nums[left+1], nums[left]
+
+    pivot = nums[left + 1]
+    i = left + 1
+    j = right
+
+    while True:
+        while True:
+            i += 1
+            if nums[i] >= pivot:
+                break
+        while True:
+            j -= 1
+            if nums[j] <= pivot:
+                break
+        if i > j:
+            break
+        nums[i], nums[j] = nums[j], nums[i]
+    nums[left+1], nums[j] = nums[j], nums[left + 1]
+    return j
+    
+
+
+def quick_sort(nums, left, right):
+    if right <= left + 1:
+        if right == left + 1 and nums[right] < nums[left]:
+            nums[left], nums[right] = nums[right], nums[left]
+        return 
+
+    j = partition(nums, left, right)
+    quick_sort(nums, left, j-1)
+    quick_sort(nums, j+1, right)
+
+def sort_array(nums):
+    quick_sort(nums, 0, len(nums) - 1)
+    return nums
+    
+# 1. if subarray has 0 or 1 element, handle with simple swap
+# 2. select pivot using median of 3 at left, right, and middle positions
+# 3. partition the array
+#  a. move elements smaller then pivot to left
+#  b. move elements larger than pivot to right
+#  c. place the pivot in its final sorted position
+# 4. recursively apply sort to left and right positions
+# 5. return the sorted array    
+# nums = [10,9,1,1,1,2,3,1]
+nums = [2, 8, 6, 7, 5, 9]
+print(sort_array(nums))
