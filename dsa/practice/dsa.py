@@ -398,4 +398,35 @@ def has_duplicates(nums):
     return False
 
 nums = [1, 2, 3, 4, 4, 5]
-print(has_duplicates(nums))
+# print(has_duplicates(nums))
+
+# TC = O(m * n logn)
+# SC = O(m * n)
+# m is the number of strings and 
+# n is the length of the longest string.
+def group_anagrams(strs):
+    groups = {}
+
+    for word in strs: # O(m)
+        # sort the word and join back into the string
+        # eat -> aet, tea -> aet
+        sorted_word = ''.join(sorted(word)) # n logn
+
+        if sorted_word not in groups: # O(n)
+            groups[sorted_word] = [] 
+
+        groups[sorted_word].append(word) # O(1)
+
+    return list(groups.values()) # max O(m), if no words are anagram of each
+
+# groups = {
+#    'act': ["act", "cat"], 
+#    'opst': ["pots", "tops", "stop"]
+#    'aht': ["hat"]
+# }
+
+# TC = O(m) * (O(n log n) + O(n)) + O(m)
+# TC = mnlogn + mn + m
+# TC = O(mnlogn)
+strs = ["act","pots","tops","cat","stop","hat", "mad", "dam"]
+print(group_anagrams(strs))
