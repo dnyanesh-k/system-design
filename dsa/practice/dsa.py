@@ -429,4 +429,22 @@ def group_anagrams(strs):
 # TC = mnlogn + mn + m
 # TC = O(mnlogn)
 strs = ["act","pots","tops","cat","stop","hat", "mad", "dam"]
+# print(group_anagrams(strs))
+
+def group_anagrams(strs):
+    groups = {}
+    for word in strs: # O(m)
+        count = [0] * 26
+        for char in word: # O(n)
+            count[ord(char) - ord('a')] += 1
+        # Convert the list to a tuple so Python allows it as a dictionary key
+
+        if tuple(count) not in groups:
+            groups[tuple(count)] = []
+        groups[tuple(count)].append(word)
+    return list(groups.values())  # O(m)
+
+# TC = m * n + m
+# TC = m * n
+strs = ["act","pots","tops","cat","stop","hat", "mad", "dam"]
 print(group_anagrams(strs))
